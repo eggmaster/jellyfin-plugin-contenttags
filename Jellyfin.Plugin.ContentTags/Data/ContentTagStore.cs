@@ -33,10 +33,19 @@ public sealed class ContentTagStore : IDisposable
         CREATE INDEX IF NOT EXISTS moment_tags_tag ON moment_tags (tag_id);
         """;
 
-    private const string DeleteOrphanMoments =
-        "DELETE FROM moments WHERE user_id = $u AND id NOT IN (SELECT moment_id FROM moment_tags);";
+    // Moments with no tags, then tags with no moments, are removed after every delete.
+    private const string DeleteOrphans = """
+        DELETE FROM moments WHERE user_id = $u AND id NOT IN (SELECT moment_id FROM moment_tags);
+        DELETE FROM tags WHERE user_id = $u AND id NOT IN (SELECT tag_id FROM moment_tags);
+        """;
 
     private readonly string _connectionString;
+
+    /// <summary>
+    /// Tagging within this distance of an existing moment of the same video adds to that moment (500 ms, in ticks).
+    /// Covers re-tagging the same paused frame, whose reported position can differ by a few milliseconds.
+    /// </summary>
+    public const long SameMomentWindowTicks = 5_000_000;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ContentTagStore"/> class, creating the file and schema if needed.
@@ -144,7 +153,7 @@ public sealed class ContentTagStore : IDisposable
 
     /// <summary>
     /// Adds tags at a position in a video, creating the moment and tags as needed.
-    /// Adding at an existing (item, position) reuses that moment.
+    /// Adding within <see cref="SameMomentWindowTicks"/> of an existing moment of the video reuses the nearest one.
     /// </summary>
     /// <param name="userId">The user.</param>
     /// <param name="itemId">The video item.</param>
@@ -163,25 +172,19 @@ public sealed class ContentTagStore : IDisposable
         using var transaction = connection.BeginTransaction();
         var user = Key(userId);
 
-        using (var insert = Command(connection, transaction, """
-            INSERT INTO moments (user_id, item_id, position_ticks) VALUES ($u, $i, $p)
-            ON CONFLICT (user_id, item_id, position_ticks) DO NOTHING;
+        long momentId;
+        using (var nearest = Command(connection, transaction, """
+            SELECT id FROM moments
+            WHERE user_id = $u AND item_id = $i AND position_ticks BETWEEN $p - $w AND $p + $w
+            ORDER BY ABS(position_ticks - $p), id
+            LIMIT 1;
             """))
         {
-            insert.Parameters.AddWithValue("$u", user);
-            insert.Parameters.AddWithValue("$i", Key(itemId));
-            insert.Parameters.AddWithValue("$p", positionTicks);
-            insert.ExecuteNonQuery();
-        }
-
-        long momentId;
-        using (var select = Command(connection, transaction,
-            "SELECT id FROM moments WHERE user_id = $u AND item_id = $i AND position_ticks = $p;"))
-        {
-            select.Parameters.AddWithValue("$u", user);
-            select.Parameters.AddWithValue("$i", Key(itemId));
-            select.Parameters.AddWithValue("$p", positionTicks);
-            momentId = (long)select.ExecuteScalar()!;
+            nearest.Parameters.AddWithValue("$u", user);
+            nearest.Parameters.AddWithValue("$i", Key(itemId));
+            nearest.Parameters.AddWithValue("$p", positionTicks);
+            nearest.Parameters.AddWithValue("$w", SameMomentWindowTicks);
+            momentId = nearest.ExecuteScalar() is long existing ? existing : InsertMoment(connection, transaction, user, itemId, positionTicks);
         }
 
         foreach (var tag in tags.Distinct(StringComparer.Ordinal))
@@ -281,9 +284,21 @@ public sealed class ContentTagStore : IDisposable
         command.ExecuteNonQuery();
     }
 
+    private static long InsertMoment(SqliteConnection connection, SqliteTransaction transaction, string user, Guid itemId, long positionTicks)
+    {
+        using var insert = Command(connection, transaction, """
+            INSERT INTO moments (user_id, item_id, position_ticks) VALUES ($u, $i, $p);
+            SELECT last_insert_rowid();
+            """);
+        insert.Parameters.AddWithValue("$u", user);
+        insert.Parameters.AddWithValue("$i", Key(itemId));
+        insert.Parameters.AddWithValue("$p", positionTicks);
+        return (long)insert.ExecuteScalar()!;
+    }
+
     private static void RemoveOrphans(SqliteConnection connection, SqliteTransaction transaction, Guid userId)
     {
-        using var command = Command(connection, transaction, DeleteOrphanMoments);
+        using var command = Command(connection, transaction, DeleteOrphans);
         command.Parameters.AddWithValue("$u", Key(userId));
         command.ExecuteNonQuery();
     }

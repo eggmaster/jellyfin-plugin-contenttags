@@ -78,7 +78,7 @@ public sealed class ContentTagStoreTests : IDisposable
     public void DeleteTag_RemovesOrphanMomentsOnly()
     {
         var a = _store.AddMoment(U1, I1, 100, new[] { "barking" });
-        var b = _store.AddMoment(U1, I1, 200, new[] { "barking", "digging" });
+        var b = _store.AddMoment(U1, I1, 200_000_000, new[] { "barking", "digging" });
 
         Assert.True(_store.DeleteTag(U1, "barking"));
 
@@ -95,7 +95,45 @@ public sealed class ContentTagStoreTests : IDisposable
         Assert.True(_store.RemoveTagFromMoment(U1, a.MomentId, "barking"));
 
         Assert.Null(_store.GetMoment(U1, a.MomentId));
-        Assert.Empty(_store.GetMoments(U1, "barking")!);
+    }
+
+    [Fact]
+    public void RemoveTagFromMoment_TagsLastMoment_RemovesTag()
+    {
+        var a = _store.AddMoment(U1, I1, 100, new[] { "barking", "digging" });
+        _store.AddMoment(U1, I2, 100, new[] { "digging" });
+
+        Assert.True(_store.RemoveTagFromMoment(U1, a.MomentId, "barking"));
+
+        Assert.Null(_store.GetMoments(U1, "barking"));
+        Assert.Equal(new[] { "digging" }, _store.GetTags(U1).Select(t => t.Name));
+    }
+
+    [Fact]
+    public void AddMoment_WithinHalfSecond_ReusesMoment()
+    {
+        // Phone re-tags the same paused frame a few ms off from the first tap
+        var first = _store.AddMoment(U1, I1, 120_000_000, new[] { "barking" });
+        var second = _store.AddMoment(U1, I1, 120_000_000 + 4_990_000, new[] { "digging" });
+        var before = _store.AddMoment(U1, I1, 120_000_000 - 4_990_000, new[] { "howling" });
+
+        Assert.Equal(first.MomentId, second.MomentId);
+        Assert.Equal(first.MomentId, before.MomentId);
+        Assert.Equal(new[] { "barking", "digging", "howling" }, before.Tags);
+        Assert.Equal(120_000_000, before.PositionTicks);
+    }
+
+    [Fact]
+    public void AddMoment_MoreThanHalfSecondApart_IsNewMoment()
+    {
+        var first = _store.AddMoment(U1, I1, 120_000_000, new[] { "barking" });
+        var second = _store.AddMoment(U1, I1, 120_000_000 + 5_010_000, new[] { "barking" });
+        var otherItem = _store.AddMoment(U1, I2, 120_000_000, new[] { "barking" });
+        var otherUser = _store.AddMoment(U2, I1, 120_000_000, new[] { "barking" });
+
+        Assert.NotEqual(first.MomentId, second.MomentId);
+        Assert.NotEqual(first.MomentId, otherItem.MomentId);
+        Assert.NotEqual(first.MomentId, otherUser.MomentId);
     }
 
     [Fact]

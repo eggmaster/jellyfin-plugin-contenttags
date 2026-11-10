@@ -127,13 +127,13 @@ public sealed class ContentTagsControllerTests : IDisposable
         var alpha = AddVideo("alpha");
         var controller = Controller(UserA);
         controller.CreateMoment(Request(zeta, 5, "barking"));
-        controller.CreateMoment(Request(alpha, 900, "barking"));
-        controller.CreateMoment(Request(alpha, 20, "barking"));
+        controller.CreateMoment(Request(alpha, 900_000_000, "barking"));
+        controller.CreateMoment(Request(alpha, 20_000_000, "barking"));
 
         var moments = controller.GetMoments("barking").Value!;
 
         Assert.Equal(
-            new[] { (alpha, 20L), (alpha, 900L), (zeta, 5L) },
+            new[] { (alpha, 20_000_000L), (alpha, 900_000_000L), (zeta, 5L) },
             moments.Select(m => (m.ItemId, m.PositionTicks)));
     }
 
@@ -174,7 +174,8 @@ public sealed class ContentTagsControllerTests : IDisposable
         var moment = controller.CreateMoment(Request(item, 1, "barking")).Value!;
 
         Assert.IsType<NoContentResult>(controller.RemoveTagFromMoment(moment.MomentId, "barking"));
-        Assert.Empty(controller.GetMoments("barking").Value!);
+        Assert.IsType<NotFoundResult>(controller.GetMoments("barking").Result);
+        Assert.Empty(controller.GetTags().Value!);
     }
 
     [Fact]
