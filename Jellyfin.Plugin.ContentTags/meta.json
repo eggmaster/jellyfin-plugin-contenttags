@@ -1,0 +1,13 @@
+{
+  "category": "General",
+  "guid": "8f2c6a1e-3b7d-4e59-9a0c-5d1f2e7b4c63",
+  "name": "Content Tags",
+  "description": "Per-user tags on moments in videos.",
+  "overview": "Per-user tags on moments in videos.",
+  "owner": "local",
+  "targetAbi": "12.4.0.0",
+  "version": "1.0.0.0",
+  "status": "Active",
+  "autoUpdate": false,
+  "assemblies": [ "Jellyfin.Plugin.ContentTags.dll" ]
+}
