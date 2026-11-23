@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import io
 import socket
 import tempfile
@@ -64,7 +65,7 @@ class RunTests(unittest.TestCase):
         expected = plan_chapters([Moment(ID1, 6 * S, frozenset({"beach"}))], probe(self.one).duration_ms)[0]
         self.assertEqual(probe(self.one).chapters, expected)
         self.assertEqual(sorted(p.split("/")[2] for p in self.fake.posts()), [ID1, ID2])
-        self.assertEqual(list(self.scratch.iterdir()), [])
+        self.assertEqual([p.name for p in self.scratch.iterdir() if p.name != ".lock"], [])
         self.assertIn("rewritten", out)
 
     def test_second_run_unchanged(self):
@@ -151,13 +152,24 @@ class RunTests(unittest.TestCase):
         (self.scratch / f"{ID1}.mp4").write_bytes(b"junk from an interrupted run")
         outcomes, _ = self.run_tool(only=ID1)
         self.assertEqual(outcomes[ID1].status, "rewritten")
-        self.assertEqual(list(self.scratch.iterdir()), [])
+        self.assertEqual([p.name for p in self.scratch.iterdir() if p.name != ".lock"], [])
 
     def test_past_end_reported(self):
         make_db(self.db, [("u1", ID1, 60 * S, ["late"])])
         outcomes, _ = self.run_tool(only=ID1)
         self.assertIn("1 moment(s) past the end skipped", outcomes[ID1].detail)
         self.assertEqual(probe(self.one).chapters, [Chapter(0, "Start"), Chapter(1000, "beach")])
+
+    def test_second_concurrent_run_refused(self):
+        self.scratch.mkdir()
+        with open(self.scratch / ".lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            before = self.snapshot()
+            code, _, err = self.main()
+            self.assertEqual(code, 1)
+            self.assertIn("another run", err)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(self.main("--dry-run")[0], 0)
 
 
 if __name__ == "__main__":

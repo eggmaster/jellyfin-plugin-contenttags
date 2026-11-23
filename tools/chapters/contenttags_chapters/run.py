@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -15,6 +17,22 @@ from .media import MediaError, check_output, probe, replace_file, write_chapters
 from .store import read_moments
 
 STATUSES = ("rewritten", "unchanged", "would write", "skipped", "failed")
+
+
+class RunLocked(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _run_lock(tmp_dir: Path):
+    """One writing run at a time: two runs sharing scratch files could swap a half-written file in."""
+    tmp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(tmp_dir / ".lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RunLocked(f"another run is in progress (lock held on {tmp_dir / '.lock'})") from None
+        yield
 
 
 @dataclass
@@ -117,11 +135,12 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
     ids.sort(key=lambda i: (items[i].name.lower() if i in items else "", i))
 
     outcomes = []
-    for item_id in ids:
-        outcome = _one(settings, client, item_id, items.get(item_id), moments[item_id], dry_run, refresh, out)
-        if outcome.status != "would write":
-            _print(outcome, out)
-        outcomes.append(outcome)
+    with contextlib.nullcontext() if dry_run else _run_lock(settings.tmp_dir):
+        for item_id in ids:
+            outcome = _one(settings, client, item_id, items.get(item_id), moments[item_id], dry_run, refresh, out)
+            if outcome.status != "would write":
+                _print(outcome, out)
+            outcomes.append(outcome)
     counts = ", ".join(f"{sum(o.status == s for o in outcomes)} {s}" for s in STATUSES)
     print(f"\n{len(outcomes)} video(s): {counts}", file=out)
     return outcomes
@@ -141,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_settings(args.env_file)
         client = JellyfinClient(settings.url, settings.api_key)
         outcomes = run(settings, client, dry_run=args.dry_run, refresh=not args.no_refresh, only=args.only)
-    except (SettingsError, ApiError) as err:
+    except (SettingsError, ApiError, RunLocked) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     except (OSError, sqlite3.Error) as err:

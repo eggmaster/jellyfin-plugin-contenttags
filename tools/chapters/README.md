@@ -9,6 +9,10 @@ buttons that jump to just before each tagged moment.
 - Streams are copied, never re-encoded. The new file is written to a scratch folder, checked
   (duration, streams, packet counts, chapters), then swapped in atomically.
   Data tracks (e.g. old RTP hint tracks) are not carried over.
+- The new file gets the old one's permissions and SELinux label, and is synced to disk before the swap.
+  Only one writing run at a time (lock file in the scratch folder).
+- The refresh re-reads the file (chapters included); Jellyfin drops that video's trickplay images and
+  media segments when a file changes, and its scheduled tasks rebuild them.
 - Files the tool wrote carry a `content_tags_chapters=1` tag, so reruns only rewrite what changed.
 
 ## Settings
@@ -34,7 +38,8 @@ python3 -m contenttags_chapters --only "Some file.mp4"   # one video (file name 
 python3 -m contenttags_chapters                    # everything
 ```
 
-`--no-refresh` rewrites without telling Jellyfin (run a library scan afterwards). Exit code 0 means
+`--no-refresh` rewrites without telling Jellyfin. Afterwards use the video's *Refresh metadata → Search for
+missing metadata*; a plain library scan does **not** re-read the chapters. Exit code 0 means
 nothing failed; 1 means a video failed or a refresh failed; 2 means `--only` matched nothing.
 
 - **skipped: has chapters this tool didn't write** — the file already had chapters without the

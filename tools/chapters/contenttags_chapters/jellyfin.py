@@ -125,7 +125,12 @@ class JellyfinClient:
         return {i["Id"]: Item(i["Id"], i.get("Name") or i["Id"], i.get("Path") or "") for i in found}
 
     def refresh(self, item_id: str) -> None:
-        """Re-reads the file's details (chapters included); the default refresh mode would do nothing."""
-        query = urlencode({"metadataRefreshMode": "Default", "imageRefreshMode": "Default",
+        """Re-reads the file's details, chapters included ("Search for missing metadata" in the web UI).
+
+        Jellyfin 12.4 records the new file time before it picks providers, so a Default refresh would
+        skip the probe (and has already dropped the old chapters); FullRefresh runs every provider.
+        replaceAllMetadata=false keeps existing metadata.
+        """
+        query = urlencode({"metadataRefreshMode": "FullRefresh", "imageRefreshMode": "Default",
                            "replaceAllMetadata": "false", "replaceAllImages": "false"})
         self._call("POST", f"/Items/{quote(item_id)}/Refresh?{query}")

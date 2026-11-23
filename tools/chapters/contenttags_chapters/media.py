@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -109,10 +110,39 @@ def check_output(original: Probe, new: Probe, desired: list[Chapter]) -> list[st
     return problems
 
 
+SELINUX_XATTR = "security.selinux"
+
+
+def _copy_selinux_label(source: Path, dest: Path) -> None:
+    """The Jellyfin container may only read files labelled like the library's (container_file_t);
+    a file made in the scratch folder has the home folder's label, and a rename keeps it."""
+    try:
+        label = os.getxattr(source, SELINUX_XATTR)
+    except OSError as err:
+        if err.errno in (errno.ENOTSUP, errno.ENODATA):
+            return
+        raise
+    os.setxattr(dest, SELINUX_XATTR, label)
+    if os.getxattr(dest, SELINUX_XATTR) != label:
+        raise MediaError("couldn't copy the SELinux label")
+
+
+def _fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+    fd = os.open(path, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def replace_file(new: Path, target: Path, probed: os.stat_result) -> None:
-    """Atomically puts new in target's place, keeping target's permissions, unless target changed."""
+    """Atomically puts new in target's place, keeping target's permissions and SELinux label,
+    unless target changed. new is on disk before the rename, and the rename before returning."""
     now = target.stat()
     if (now.st_size, now.st_mtime_ns, now.st_ino) != (probed.st_size, probed.st_mtime_ns, probed.st_ino):
         raise MediaError("changed during run")
     os.chmod(new, stat.S_IMODE(now.st_mode))
+    _copy_selinux_label(target, new)
+    _fsync(new)
     os.replace(new, target)
+    _fsync(target.parent, os.O_RDONLY | os.O_DIRECTORY)

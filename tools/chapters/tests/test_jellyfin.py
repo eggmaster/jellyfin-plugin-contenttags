@@ -78,7 +78,7 @@ class ClientTests(unittest.TestCase):
         with FakeJellyfin(ITEMS) as fake:
             JellyfinClient(fake.url, fake.key).refresh(ID1)
         self.assertEqual(fake.posts(), [
-            f"/Items/{ID1}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default"
+            f"/Items/{ID1}/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=Default"
             "&replaceAllMetadata=false&replaceAllImages=false"])
 
     def test_error_hides_key(self):

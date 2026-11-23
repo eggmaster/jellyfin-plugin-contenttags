@@ -1,8 +1,10 @@
+import errno
 import os
 import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from contenttags_chapters.chapters import Chapter
 from contenttags_chapters.media import MediaError, check_output, probe, replace_file, write_chapters
@@ -99,6 +101,35 @@ class MediaTests(unittest.TestCase):
             replace_file(new, target, probed)
         self.assertTrue(new.exists())
         self.assertTrue(target.exists())
+
+    def test_replace_keeps_selinux_label(self):
+        target = make_mp4(self.dir / "in.mp4")
+        label = b"system_u:object_r:container_file_t:s0"
+        try:
+            os.setxattr(target, "security.selinux", label)
+        except OSError as err:
+            if err.errno in (errno.ENOTSUP, errno.EPERM, errno.EACCES, errno.EINVAL):
+                self.skipTest(f"can't set SELinux labels here: {err}")
+            raise
+        new = self.write(target)
+        self.assertNotEqual(os.getxattr(new, "security.selinux").rstrip(b"\0"), label)
+        replace_file(new, target, target.stat())
+        self.assertEqual(os.getxattr(target, "security.selinux").rstrip(b"\0"), label)
+
+    def test_replace_syncs_file_and_folder(self):
+        target = make_mp4(self.dir / "in.mp4")
+        new = self.write(target)
+        synced = []
+        real_fsync = os.fsync
+
+        def record(fd):
+            synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+            real_fsync(fd)
+
+        with mock.patch("contenttags_chapters.media.os.fsync", side_effect=record):
+            replace_file(new, target, target.stat())
+        self.assertIn(str(new), synced)
+        self.assertIn(str(self.dir), synced)
 
 
 if __name__ == "__main__":
