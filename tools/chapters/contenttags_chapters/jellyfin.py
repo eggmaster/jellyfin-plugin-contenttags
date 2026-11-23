@@ -107,6 +107,7 @@ class JellyfinClient:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as err:
+            err.close()
             raise ApiError(f"{method} {path.split('?')[0]}: HTTP {err.code}") from None
         except (urllib.error.URLError, OSError) as err:
             reason = getattr(err, "reason", err)
