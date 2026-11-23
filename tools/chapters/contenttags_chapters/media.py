@@ -76,7 +76,7 @@ def write_chapters(src: Path, dst: Path, chapters: list[Chapter], duration_ms: i
     try:
         result = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-f", "ffmetadata", "-i", str(meta),
-             "-map", "0:v?", "-map", "0:a?", "-map", "0:s?", "-map_metadata", "0", "-map_chapters", "1",
+             "-map", "0", "-map", "-0:d", "-map_metadata", "0", "-map_chapters", "1",
              "-metadata", f"{MARKER_KEY}={MARKER_VALUE}", "-c", "copy",
              "-movflags", "+faststart+use_metadata_tags", str(dst)],
             check=False, capture_output=True, text=True)

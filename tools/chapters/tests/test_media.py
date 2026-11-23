@@ -57,6 +57,12 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(check_output(probe(src, count_packets=True), new, DESIRED), [])
         self.assertNotIn("rtp ", [s.tag for s in new.streams])
 
+    def test_audio_before_video_keeps_order(self):
+        src = make_mp4(self.dir / "in.mp4", audio_first=True)
+        self.assertEqual([s.kind for s in probe(src).streams], ["audio", "video"])
+        dst = self.write(src)
+        self.assertEqual(check_output(probe(src, count_packets=True), probe(dst, count_packets=True), DESIRED), [])
+
     def test_rewrite_of_tool_output(self):
         first = self.write(make_mp4(self.dir / "in.mp4"))
         second_chapters = [Chapter(0, "Start"), Chapter(2000, "a"), Chapter(6000, "b")]
