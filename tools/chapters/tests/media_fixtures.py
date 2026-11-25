@@ -9,17 +9,22 @@ from contenttags_chapters.chapters import Chapter, to_ffmetadata
 
 
 def make_mp4(path: Path, seconds: int = 10, *, hint: bool = False, chapters: list[Chapter] | None = None,
-             audio_first: bool = False) -> Path:
+             audio_first: bool = False, size: str = "160x120", rate: int = 10, sample_rate: int = 44100,
+             audio: bool = True) -> Path:
     """A test-pattern video with a tone and a title tag; hint adds RTP hint tracks; chapters are
     written without the tool's marker (a "foreign" file)."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y",
-           "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120:r=10",
-           "-f", "lavfi", "-i", f"sine=d={seconds}"]
+           "-f", "lavfi", "-i", f"testsrc=d={seconds}:s={size}:r={rate}",
+           "-f", "lavfi", "-i", f"sine=d={seconds}:sample_rate={sample_rate}"]
     meta = path.with_name(path.name + ".fixture.ffmeta")
     if chapters:
         meta.write_text(to_ffmetadata(chapters, seconds * 1000))
         cmd += ["-f", "ffmetadata", "-i", str(meta), "-map_chapters", "2"]
-    cmd += ["-map", "1" if audio_first else "0", "-map", "0" if audio_first else "1", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+    if audio:
+        cmd += ["-map", "1" if audio_first else "0", "-map", "0" if audio_first else "1"]
+    else:
+        cmd += ["-map", "0"]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
             "-shortest", "-metadata", "title=Fixture"]
     if hint:
         cmd += ["-movflags", "+rtphint"]
