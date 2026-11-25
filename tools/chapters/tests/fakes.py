@@ -42,7 +42,7 @@ def make_db(path: Path, rows: list[tuple[str, str, int, list[str]]]) -> Path:
 
 class FakeJellyfin:
     """Serves GET /Items?Ids=…, POST /Items/{id}/Refresh and, when library is set, GET /Library/VirtualFolders,
-    a scan (POST /Items/{library id}/Refresh) and GET /Items?ParentId=… on 127.0.0.1, checking the API key.
+    a scan of all libraries (POST /Library/Refresh) and GET /Items?ParentId=… on 127.0.0.1, checking the API key.
 
     library = (library id, container folder, host folder): a scan re-lists host_folder/*.mp4 as its children;
     the listing keeps returning the old children for scan_delay calls after a scan."""
@@ -109,7 +109,7 @@ class FakeJellyfin:
                 if not self._authorized():
                     return self._reply(401)
                 parts = urlsplit(self.path).path.split("/")
-                if fake.library is not None and len(parts) == 4 and parts[2] == fake.library[0] and parts[3] == "Refresh":
+                if fake.library is not None and urlsplit(self.path).path == "/Library/Refresh":
                     if fake.fail_refresh:
                         return self._reply(500)
                     fake._scan()

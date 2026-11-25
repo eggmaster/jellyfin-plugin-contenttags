@@ -140,7 +140,7 @@ def _sync(settings: Settings, client: JellyfinClient, rewritten: list[str], remo
         if library is None:
             print(f"sync failed: no Jellyfin library has the folder {container}", file=out)
             return True
-        client.scan(library)
+        client.scan()
         deadline = time.monotonic() + SYNC_TIMEOUT_S
         while True:
             children = client.children(library)

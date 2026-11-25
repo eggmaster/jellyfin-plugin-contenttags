@@ -133,13 +133,11 @@ class LibraryTests(unittest.TestCase):
             client = JellyfinClient(fake.url, fake.key)
             self.assertEqual(client.children("l" * 32), {})
             (self.host / "x.mp4").write_bytes(b"")
-            client.scan("l" * 32)
+            client.scan()
             children = client.children("l" * 32)
         self.assertEqual(list(children), ["/media/supercuts/x.mp4"])
         self.assertEqual(children["/media/supercuts/x.mp4"].name, "x")
-        scan = [p for p in fake.posts() if p.startswith(f"/Items/{'l' * 32}/Refresh")]
-        self.assertEqual(len(scan), 1)
-        self.assertEqual(parse_qs(urlsplit(scan[0]).query)["Recursive"], ["true"])
+        self.assertEqual(fake.posts(), ["/Library/Refresh"])  # a library's own Refresh doesn't find new files
         listing = [p for m, p in fake.requests if m == "GET" and "ParentId" in p][-1]
         query = parse_qs(urlsplit(listing).query)
         self.assertEqual((query["ParentId"], query["Recursive"], query["Fields"]), (["l" * 32], ["true"], ["Path"]))
@@ -149,7 +147,7 @@ class LibraryTests(unittest.TestCase):
             fake.scan_delay = 1
             client = JellyfinClient(fake.url, fake.key)
             (self.host / "x.mp4").write_bytes(b"")
-            client.scan("l" * 32)
+            client.scan()
             self.assertEqual(client.children("l" * 32), {})
             self.assertEqual(list(client.children("l" * 32)), ["/media/supercuts/x.mp4"])
 
@@ -158,7 +156,7 @@ class LibraryTests(unittest.TestCase):
         with self.fake() as fake:
             fake.fail_refresh = True
             with self.assertRaises(ApiError) as caught:
-                JellyfinClient(fake.url, fake.key).scan("l" * 32)
+                JellyfinClient(fake.url, fake.key).scan()
             self.assertIn("500", str(caught.exception))
             with self.assertRaises(ApiError) as caught:
                 JellyfinClient(fake.url, secret).library_id("/media/supercuts")

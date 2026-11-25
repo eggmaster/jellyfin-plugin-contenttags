@@ -86,7 +86,7 @@ class SupercutsTests(unittest.TestCase):
         self.assertEqual(check_supercut(self.cuts / "a.mp4", a.chapters, outcomes["a"].length_ms), [])
         self.assertTrue(has_supercut_marker(self.cuts / "b.mp4"))
         posts = self.fake.posts()
-        self.assertEqual(sum(p.startswith(f"/Items/{LIB_ID}/Refresh") for p in posts), 1)
+        self.assertEqual(posts.count("/Library/Refresh"), 1)
         full = [p for p in posts if "FullRefresh" in p]
         self.assertEqual(len(full), 2)
         self.assertIn("clip 2/2", out)

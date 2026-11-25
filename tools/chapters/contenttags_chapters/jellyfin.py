@@ -153,11 +153,10 @@ class JellyfinClient:
             raise ApiError("GET /Library/VirtualFolders: unexpected response") from None
         return None
 
-    def scan(self, library_id: str) -> None:
-        """Looks for new and removed files in one library ("Scan library" on its card); runs in the background."""
-        query = urlencode({"Recursive": "true", "metadataRefreshMode": "Default", "imageRefreshMode": "Default",
-                           "replaceAllMetadata": "false", "replaceAllImages": "false"})
-        self._call("POST", f"/Items/{quote(library_id)}/Refresh?{query}")
+    def scan(self) -> None:
+        """Scans all libraries for new and removed files ("Scan All Libraries"); runs in the background.
+        A library's own Refresh (POST /Items/{id}/Refresh) doesn't pick up new files in Jellyfin 12.4."""
+        self._call("POST", "/Library/Refresh")
 
     def children(self, library_id: str) -> dict[str, Item]:
         """The library's videos, keyed by their container path."""
