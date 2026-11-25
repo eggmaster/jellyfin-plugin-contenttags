@@ -15,6 +15,7 @@ from .chapters import Chapter, Moment, classify, plan_chapters
 from .jellyfin import DEFAULT_ENV_FILE, ApiError, Item, JellyfinClient, Settings, SettingsError, is_in, load_settings, map_path
 from .media import MediaError, check_output, probe, replace_file, write_chapters
 from .store import read_moments
+from .supercut_plan import clock
 
 STATUSES = ("rewritten", "unchanged", "would write", "skipped", "failed")
 
@@ -45,11 +46,6 @@ class Outcome:
     refresh_failed: bool = False
 
 
-def _clock(ms: int) -> str:
-    seconds = ms // 1000
-    return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
-
-
 def _device(path: Path) -> int:
     """The filesystem of path, or of its nearest existing parent (the scratch folder may not exist yet)."""
     while not path.exists():
@@ -69,7 +65,7 @@ def _print(outcome: Outcome, out: TextIO, chapters: list[Chapter] | None = None)
         line += f" — {outcome.detail}"
     print(line, file=out, flush=True)
     for chapter in chapters or []:
-        print(f"    {_clock(chapter.start_ms)}  {chapter.title}", file=out)
+        print(f"    {clock(chapter.start_ms)}  {chapter.title}", file=out)
 
 
 def _one(settings: Settings, client: JellyfinClient, item_id: str, item: Item | None, moments: list[Moment],
