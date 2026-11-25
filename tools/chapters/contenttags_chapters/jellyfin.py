@@ -11,9 +11,10 @@ from urllib.parse import quote, urlencode
 
 DEFAULTS = {
     "JELLYFIN_URL": "http://127.0.0.1:8096",
-    "CHAPTERS_PATH_MAP": "/media/videos=~/jelly/videos,/media/other=~/jelly/videos-other",
+    "CHAPTERS_PATH_MAP": "/media/videos=~/jelly/videos,/media/other=~/jelly/videos-other,/media/supercuts=~/jelly/supercuts",
     "CHAPTERS_DB": "~/jelly/config/data/contenttags/contenttags.db",
     "CHAPTERS_TMP": "~/jelly/.chapters-tmp",
+    "SUPERCUTS_DIR": "~/jelly/supercuts",
 }
 DEFAULT_ENV_FILE = Path("~/keys/jellyfin-api.env").expanduser()
 
@@ -33,6 +34,7 @@ class Settings:
     path_map: list[tuple[str, Path]]
     db_path: Path
     tmp_dir: Path
+    supercuts_dir: Path = Path("~/jelly/supercuts").expanduser()
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ def load_settings(env_file: Path) -> Settings:
         path_map=parse_path_map(values["CHAPTERS_PATH_MAP"]),
         db_path=Path(values["CHAPTERS_DB"]).expanduser(),
         tmp_dir=Path(values["CHAPTERS_TMP"]).expanduser(),
+        supercuts_dir=Path(values["SUPERCUTS_DIR"]).expanduser(),
     )
 
 
@@ -88,6 +91,21 @@ def map_path(container_path: str, path_map: list[tuple[str, Path]]) -> Path | No
         if container_path.startswith(container + "/"):
             return host / container_path[len(container) + 1:]
     return None
+
+
+def unmap_path(host_path: Path, path_map: list[tuple[str, Path]]) -> str | None:
+    """The container path of a host path; the inverse of map_path."""
+    for container, host in path_map:
+        if host_path == host:
+            return container
+        if host_path.is_relative_to(host):
+            return container + "/" + host_path.relative_to(host).as_posix()
+    return None
+
+
+def is_in(path: Path, folder: Path) -> bool:
+    """path lies inside folder, after resolving "..", symlinks and the like."""
+    return path.resolve().is_relative_to(folder.resolve())
 
 
 class JellyfinClient:

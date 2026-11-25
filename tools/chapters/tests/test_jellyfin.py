@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from contenttags_chapters.jellyfin import (
-    ApiError, Item, JellyfinClient, SettingsError, load_settings, map_path, parse_path_map,
+    ApiError, Item, JellyfinClient, SettingsError, is_in, load_settings, map_path, parse_path_map, unmap_path,
 )
 from tests.fakes import FakeJellyfin
 
@@ -33,7 +33,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.url, "http://127.0.0.1:8096")
         self.assertEqual(settings.api_key, "abc")
         self.assertEqual(settings.path_map, [
-            ("/media/videos", HOME / "jelly/videos"), ("/media/other", HOME / "jelly/videos-other")])
+            ("/media/videos", HOME / "jelly/videos"), ("/media/other", HOME / "jelly/videos-other"),
+            ("/media/supercuts", HOME / "jelly/supercuts")])
+        self.assertEqual(settings.supercuts_dir, HOME / "jelly/supercuts")
         self.assertEqual(settings.db_path, HOME / "jelly/config/data/contenttags/contenttags.db")
         self.assertEqual(settings.tmp_dir, HOME / "jelly/.chapters-tmp")
 
@@ -59,6 +61,22 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(map_path("/media/other/c.mp4", path_map), HOME / "jelly/videos-other/c.mp4")
         self.assertIsNone(map_path("/media/videosX/a.mp4", path_map))
         self.assertIsNone(map_path("/other/a.mp4", path_map))
+
+    def test_supercuts_dir_setting(self):
+        settings = load_settings(write_env("JELLYFIN_API_KEY=abc\nSUPERCUTS_DIR=~/x\n"))
+        self.assertEqual(settings.supercuts_dir, HOME / "x")
+
+    def test_unmap_path(self):
+        path_map = [("/media/videos", Path("/h/v"))]
+        self.assertEqual(unmap_path(Path("/h/v/a b.mp4"), path_map), "/media/videos/a b.mp4")
+        self.assertEqual(unmap_path(Path("/h/v"), path_map), "/media/videos")
+        self.assertIsNone(unmap_path(Path("/h/vx/a.mp4"), path_map))
+        self.assertIsNone(unmap_path(Path("/other/a.mp4"), path_map))
+
+    def test_is_in(self):
+        self.assertTrue(is_in(Path("/a/b/c.mp4"), Path("/a/b")))
+        self.assertFalse(is_in(Path("/a/bc/c.mp4"), Path("/a/b")))
+        self.assertFalse(is_in(Path("/a/b/../x.mp4"), Path("/a/b")))
 
 
 class ClientTests(unittest.TestCase):

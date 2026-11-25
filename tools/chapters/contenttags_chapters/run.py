@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 from .chapters import Chapter, Moment, classify, plan_chapters
-from .jellyfin import DEFAULT_ENV_FILE, ApiError, Item, JellyfinClient, Settings, SettingsError, load_settings, map_path
+from .jellyfin import DEFAULT_ENV_FILE, ApiError, Item, JellyfinClient, Settings, SettingsError, is_in, load_settings, map_path
 from .media import MediaError, check_output, probe, replace_file, write_chapters
 from .store import read_moments
 
@@ -80,6 +80,8 @@ def _one(settings: Settings, client: JellyfinClient, item_id: str, item: Item | 
     host = map_path(item.path, settings.path_map)
     if host is None:
         return Outcome(item_id, name, "skipped", f"path outside the library folders ({item.path})")
+    if is_in(host, settings.supercuts_dir):
+        return Outcome(item_id, name, "skipped", "in the supercuts folder")
     if host.suffix.lower() != ".mp4":
         return Outcome(item_id, name, "skipped", "not an MP4")
     if not host.is_file():

@@ -129,6 +129,21 @@ class RunTests(unittest.TestCase):
         for name in ("x.mkv", "foreign.mp4"):
             self.assertEqual(self.snapshot()[name], before[name])
 
+    def test_supercut_moments_ignored(self):
+        cuts = self.root / "supercuts"
+        cuts.mkdir()
+        cut = make_mp4(cuts / "beach.mp4")
+        self.settings.path_map.append(("/media/supercuts", cuts))
+        self.settings.supercuts_dir = cuts
+        cut_id = "c" * 32
+        self.fake.items[cut_id] = Item(cut_id, "beach", "/media/supercuts/beach.mp4")
+        make_db(self.db, [("u1", cut_id, 6 * S, ["beach"])])
+        before = cut.read_bytes()
+        outcomes, _ = self.run_tool()
+        self.assertEqual(outcomes[cut_id].status, "skipped")
+        self.assertEqual(outcomes[cut_id].detail, "in the supercuts folder")
+        self.assertEqual(cut.read_bytes(), before)
+
     def test_refresh_failure_reported(self):
         self.fake.fail_refresh = True
         code, out, _ = self.main()
