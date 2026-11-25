@@ -83,8 +83,10 @@ python3 -m contenttags_chapters.supercuts                 # rebuild all, remove 
 
 `--no-refresh` skips the Jellyfin sync. `--cpu` encodes with libx264 when the GPU isn't usable (much slower);
 without it, an unusable NVENC stops the run before anything is written. After writing, the tool scans the
-library, waits up to 2 minutes for it to list exactly the folder's files, then re-reads each rewritten video
-(FullRefresh) so its chapters are current.
+library, waits up to 2 minutes for it to list every rewritten file and drop every removed one, then re-reads
+each rewritten video (FullRefresh) so its chapters are current. If the wait times out, the videos it does
+list are still re-read. Avoid tag names Jellyfin treats as extras or parts (`*_sample`, `*_trailer`, `*_part1`, …):
+their supercuts never show up.
 
 Statuses: `rewritten`, `would write`, `removed`, `would remove`, `left alone` (not ours), `failed`.
 Exit code 0 means nothing failed; 1 means a tag failed or the sync failed; 2 means `--only` matched no tag.

@@ -10,12 +10,12 @@ from contenttags_chapters.chapters import Chapter, to_ffmetadata
 
 def make_mp4(path: Path, seconds: int = 10, *, hint: bool = False, chapters: list[Chapter] | None = None,
              audio_first: bool = False, size: str = "160x120", rate: int = 10, sample_rate: int = 44100,
-             audio: bool = True) -> Path:
+             audio: bool = True, audio_seconds: int | None = None) -> Path:
     """A test-pattern video with a tone and a title tag; hint adds RTP hint tracks; chapters are
     written without the tool's marker (a "foreign" file)."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y",
            "-f", "lavfi", "-i", f"testsrc=d={seconds}:s={size}:r={rate}",
-           "-f", "lavfi", "-i", f"sine=d={seconds}:sample_rate={sample_rate}"]
+           "-f", "lavfi", "-i", f"sine=d={audio_seconds or seconds}:sample_rate={sample_rate}"]
     meta = path.with_name(path.name + ".fixture.ffmeta")
     if chapters:
         meta.write_text(to_ffmetadata(chapters, seconds * 1000))
@@ -24,8 +24,9 @@ def make_mp4(path: Path, seconds: int = 10, *, hint: bool = False, chapters: lis
         cmd += ["-map", "1" if audio_first else "0", "-map", "0" if audio_first else "1"]
     else:
         cmd += ["-map", "0"]
-    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
-            "-shortest", "-metadata", "title=Fixture"]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-metadata", "title=Fixture"]
+    if audio_seconds is None:
+        cmd.append("-shortest")
     if hint:
         cmd += ["-movflags", "+rtphint"]
     cmd.append(str(path))

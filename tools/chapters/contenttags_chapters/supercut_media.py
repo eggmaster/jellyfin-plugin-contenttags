@@ -61,7 +61,7 @@ def encode_clip(clip: Clip, dst: Path, profile: Profile) -> int:
         raise MediaError(f"{clip.source.name}: no audio stream")
     w, h, length = profile.width, profile.height, f"{(clip.end_ms - clip.start_ms) / 1000:.3f}"
     video_filter = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
-                    f"setsar=1,fps={profile.fps},format=yuv420p")
+                    f"setsar=1,fps={profile.fps},tpad=stop_mode=clone:stop=-1,format=yuv420p")
     try:
         _ffmpeg(["-ss", f"{clip.start_ms / 1000:.3f}", "-i", str(clip.source.path), "-t", length,
                  "-map", "0:v:0", "-map", "0:a:0", "-vf", video_filter,

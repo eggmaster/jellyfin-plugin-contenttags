@@ -228,6 +228,30 @@ class SupercutsTests(unittest.TestCase):
         self.assertTrue(sync_failed)
         self.assertIn("sync failed", out)
 
+    def test_file_jellyfin_never_lists_does_not_block_sync(self):
+        make_mp4(self.cuts / "x_sample.mp4")
+        self.fake.unlisted = {"x_sample.mp4"}
+        outcomes, sync_failed, _ = self.run_tool()
+        self.assertFalse(sync_failed)
+        self.assertEqual(len([p for p in self.fake.posts() if "FullRefresh" in p]), 2)
+
+    def test_sync_timeout_still_refreshes_listed(self):
+        self.run_tool()
+        self.delete_tag("b")
+        self.fake.requests.clear()
+        self.fake.scan_delay = 10_000  # b stays listed: the removal is never seen
+        with mock.patch.object(supercuts, "SYNC_TIMEOUT_S", 0.05):
+            outcomes, sync_failed, out = self.run_tool()
+        self.assertEqual(outcomes["a"].status, "rewritten")
+        self.assertEqual(outcomes["b"].status, "removed")
+        self.assertTrue(sync_failed)
+        self.assertIn("sync failed", out)
+        a_id = self.fake_children_id("a")
+        self.assertEqual(len([p for p in self.fake.posts() if "FullRefresh" in p and a_id in p]), 1)
+
+    def fake_children_id(self, tag: str) -> str:
+        return next(i.id for i in self.fake.items.values() if i.path == f"/media/supercuts/{tag}.mp4")
+
     def test_no_library_reported(self):
         self.fake.library = None
         _, sync_failed, out = self.run_tool(only="a")

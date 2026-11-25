@@ -54,6 +54,8 @@ class FakeJellyfin:
         self.requests: list[tuple[str, str]] = []
         self.library: tuple[str, str, Path] | None = None
         self.scan_delay = 0
+        self.unlisted: set[str] = set()
+        """File names a scan never lists (like Jellyfin's extras: x_sample.mp4)."""
         self._children: dict[str, Item] = {}
         self._pending: dict[str, Item] | None = None
         self._delay_left = 0
@@ -123,6 +125,8 @@ class FakeJellyfin:
         _lib_id, container, host = self.library
         found = {}
         for file in sorted(host.glob("*.mp4")):
+            if file.name in self.unlisted:
+                continue
             path = f"{container}/{file.name}"
             item_id = hashlib.md5(path.encode()).hexdigest()
             found[path] = Item(item_id, file.stem, path)

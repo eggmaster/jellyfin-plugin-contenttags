@@ -74,6 +74,13 @@ class SupercutMediaTests(unittest.TestCase):
         self.assertLessEqual(abs(by_kind["audio"] - by_kind["video"]), 100)
         self.assertLessEqual(abs(by_kind["video"] - 10000), 100)
 
+    def test_audio_longer_than_video_last_clip(self):
+        a = self.source("a", seconds=10, audio_seconds=11)
+        a = Source(a.item_id, a.name, a.path, duration_ms(a.path))
+        self.assertGreaterEqual(a.duration_ms, 10900)
+        out, chapters, durations = self.build([Clip(a, 1000, 3000, 1000), Clip(a, 6000, a.duration_ms, 6000)])
+        self.assertEqual(check_supercut(out, chapters, sum(durations)), [])
+
     def test_short_clip(self):
         a = self.source("a")
         self.assertAlmostEqual(encode_clip(Clip(a, 4000, 5000, 4000), self.root / "p.mp4", SMALL), 1000, delta=50)

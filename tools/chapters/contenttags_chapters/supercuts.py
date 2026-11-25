@@ -123,32 +123,45 @@ def _build(tag: str, clips: list[Clip], settings: Settings, profile: Profile, ou
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _sync(settings: Settings, client: JellyfinClient, rewritten: list[str], out: TextIO) -> bool:
-    """Scans the library, waits until it lists exactly the folder's files, then re-reads the rewritten ones.
+def _sync(settings: Settings, client: JellyfinClient, rewritten: list[str], removed: list[str], out: TextIO) -> bool:
+    """Scans the library and waits until it lists every rewritten file and none of the removed ones, then
+    re-reads each rewritten file it lists (FullRefresh: a scan alone may drop a replaced file's chapters).
+    Files this run didn't touch are not waited for: Jellyfin never lists some names (extras like x_sample.mp4).
     True when something went wrong."""
     container = unmap_path(settings.supercuts_dir, settings.path_map)
     if container is None:
         print(f"sync failed: {settings.supercuts_dir} isn't in CHAPTERS_PATH_MAP", file=out)
         return True
+    want = {f"{container}/{tag}.mp4": tag for tag in rewritten}
+    gone = {f"{container}/{tag}.mp4" for tag in removed}
+    failed = False
     try:
         library = client.library_id(container)
         if library is None:
             print(f"sync failed: no Jellyfin library has the folder {container}", file=out)
             return True
-        expected = {f"{container}/{p.name}" for p in settings.supercuts_dir.glob("*.mp4")}
         client.scan(library)
         deadline = time.monotonic() + SYNC_TIMEOUT_S
-        while set(children := client.children(library)) != expected:
+        while True:
+            children = client.children(library)
+            missing = [want[p] for p in want if p not in children]
+            lingering = sorted(p.rsplit("/", 1)[1] for p in gone if p in children)
+            if not missing and not lingering:
+                break
             if time.monotonic() > deadline:
-                print(f"sync failed: Jellyfin didn't pick up the changes within {SYNC_TIMEOUT_S} s", file=out)
-                return True
+                print(f"sync failed: after {SYNC_TIMEOUT_S} s Jellyfin still "
+                      + "; ".join(filter(None, [missing and "doesn't list " + ", ".join(missing),
+                                                lingering and "lists removed " + ", ".join(lingering)])), file=out)
+                failed = True
+                break
             time.sleep(SYNC_POLL_S)
-        for tag in rewritten:
-            client.refresh(children[f"{container}/{tag}.mp4"].id)
+        for path, tag in want.items():
+            if path in children:
+                client.refresh(children[path].id)
     except ApiError as err:
         print(f"sync failed: {err}", file=out)
         return True
-    return False
+    return failed
 
 
 def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, refresh: bool = True,
@@ -236,7 +249,8 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
     sync_failed = False
     changed = [o for o in outcomes if o.status in ("rewritten", "removed")]
     if refresh and not dry_run and changed:
-        sync_failed = _sync(settings, client, [o.tag for o in changed if o.status == "rewritten"], out)
+        sync_failed = _sync(settings, client, [o.tag for o in changed if o.status == "rewritten"],
+                            [o.tag for o in changed if o.status == "removed"], out)
 
     counts = ", ".join(f"{sum(o.status == s for o in outcomes)} {s}" for s in STATUSES)
     total = sum(o.length_ms for o in outcomes)
