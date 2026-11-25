@@ -60,8 +60,10 @@ that plays every tagged stretch back to back, and syncs the **Tag Supercuts** li
   (mode 0644, the folder's SELinux label).
 - **Every run rebuilds every tag.** A tag with no moments left loses its supercut. Only files carrying the
   tool's `content_tags_supercut=1` tag are ever replaced or removed; anything else in the folder is left alone.
-- **A source that can't be read** (gone from Jellyfin or disk, probe fails, no audio) fails every tag using
-  it: their old supercuts stay, and nothing is removed during that run.
+- **A source that can't be read** (file missing on disk, outside the library folders, probe fails, no audio)
+  fails every tag using it: their old supercuts stay, and nothing is removed during that run.
+- Moments on videos Jellyfin no longer has count as untagged (the Tags tab hides them, so they can't be
+  untagged by hand); the run says how many it ignored.
 - Moments tagged inside a supercut are ignored here and by the chapter tool.
 - Never runs at the same time as the chapter tool (shared lock).
 

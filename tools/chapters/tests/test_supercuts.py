@@ -138,15 +138,26 @@ class SupercutsTests(unittest.TestCase):
     def test_unreadable_source_keeps_old_and_blocks_removal(self):
         self.run_tool()
         old_b = (self.cuts / "b.mp4").read_bytes()
-        del self.fake.items[ID2]
+        (self.lib / "two.mp4").unlink()
         self.delete_tag("a")
         code, out, _ = self.main()
         self.assertEqual(code, 1)
         self.assertIn("failed", out)
-        self.assertIn("source unreadable: " + ID2, out)
+        self.assertIn("source unreadable: Two", out)
         self.assertEqual((self.cuts / "b.mp4").read_bytes(), old_b)
         self.assertTrue((self.cuts / "a.mp4").exists())
         self.assertIn("not removing", out)
+
+    def test_video_gone_from_jellyfin_counts_as_untagged(self):
+        self.run_tool()
+        del self.fake.items[ID2]
+        self.delete_tag("a")
+        outcomes, _, out = self.run_tool()
+        self.assertIn("ignored: 1 moment(s) on videos Jellyfin no longer has", out)
+        self.assertEqual(outcomes["b"].status, "rewritten")
+        self.assertEqual(outcomes["b"].clips, 1)
+        self.assertEqual(outcomes["a"].status, "removed")
+        self.assertFalse((self.cuts / "a.mp4").exists())
 
     def test_only_one_tag(self):
         outcomes, _, _ = self.run_tool(only="a")

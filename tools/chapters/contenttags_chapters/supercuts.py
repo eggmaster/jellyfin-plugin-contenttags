@@ -174,16 +174,20 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
     items = client.items(sorted(all_moments))
 
     moments: dict[str, list[Moment]] = {}
-    ignored = 0
+    ignored = gone = 0
     for item_id, item_moments in all_moments.items():
         item = items.get(item_id)
         host = map_path(item.path, settings.path_map) if item else None
-        if host is not None and is_in(host, settings.supercuts_dir):
+        if item is None:
+            gone += len(item_moments)  # the Tags tab hides these, so they can't be untagged: treat as untagged
+        elif host is not None and is_in(host, settings.supercuts_dir):
             ignored += len(item_moments)
         else:
             moments[item_id] = item_moments
     if ignored:
         print(f"ignored: {ignored} moment(s) in the supercuts folder", file=out)
+    if gone:
+        print(f"ignored: {gone} moment(s) on videos Jellyfin no longer has", file=out)
 
     sources: dict[str, Source] = {}
     unreadable: dict[str, str] = {}
