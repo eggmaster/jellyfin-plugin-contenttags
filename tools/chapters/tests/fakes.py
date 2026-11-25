@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -40,13 +41,22 @@ def make_db(path: Path, rows: list[tuple[str, str, int, list[str]]]) -> Path:
 
 
 class FakeJellyfin:
-    """Serves GET /Items?Ids=… and POST /Items/{id}/Refresh on 127.0.0.1, checking the API key."""
+    """Serves GET /Items?Ids=…, POST /Items/{id}/Refresh and, when library is set, GET /Library/VirtualFolders,
+    a scan (POST /Items/{library id}/Refresh) and GET /Items?ParentId=… on 127.0.0.1, checking the API key.
+
+    library = (library id, container folder, host folder): a scan re-lists host_folder/*.mp4 as its children;
+    the listing keeps returning the old children for scan_delay calls after a scan."""
 
     def __init__(self, items: dict[str, Item], key: str = "k" * 32):
         self.items = dict(items)
         self.key = key
         self.fail_refresh = False
         self.requests: list[tuple[str, str]] = []
+        self.library: tuple[str, str, Path] | None = None
+        self.scan_delay = 0
+        self._children: dict[str, Item] = {}
+        self._pending: dict[str, Item] | None = None
+        self._delay_left = 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -70,8 +80,23 @@ class FakeJellyfin:
                 if not self._authorized():
                     return self._reply(401)
                 url = urlsplit(self.path)
+                query = parse_qs(url.query)
+                if url.path == "/Library/VirtualFolders":
+                    folders = [] if fake.library is None else [
+                        {"Name": "Tag Supercuts", "ItemId": fake.library[0], "Locations": [fake.library[1]]}]
+                    return self._reply(200, folders)
                 if url.path != "/Items":
                     return self._reply(404)
+                if "ParentId" in query:
+                    if fake.library is None or query["ParentId"] != [fake.library[0]]:
+                        return self._reply(404)
+                    if fake._pending is not None:
+                        if fake._delay_left > 0:
+                            fake._delay_left -= 1
+                        else:
+                            fake._children, fake._pending = fake._pending, None
+                    found = [{"Id": i.id, "Name": i.name, "Path": i.path, "Type": "Video"} for i in fake._children.values()]
+                    return self._reply(200, {"Items": found, "TotalRecordCount": len(found), "StartIndex": 0})
                 ids = ",".join(parse_qs(url.query).get("Ids", [""])).split(",")
                 found = [{"Id": i.id, "Name": i.name, "Path": i.path, "Type": "Video"}
                          for i in (fake.items.get(x) for x in ids) if i]
@@ -82,12 +107,27 @@ class FakeJellyfin:
                 if not self._authorized():
                     return self._reply(401)
                 parts = urlsplit(self.path).path.split("/")
+                if fake.library is not None and len(parts) == 4 and parts[2] == fake.library[0] and parts[3] == "Refresh":
+                    if fake.fail_refresh:
+                        return self._reply(500)
+                    fake._scan()
+                    return self._reply(204)
                 if len(parts) != 4 or parts[1] != "Items" or parts[3] != "Refresh" or parts[2] not in fake.items:
                     return self._reply(404)
                 self._reply(500 if fake.fail_refresh else 204)
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def _scan(self) -> None:
+        _lib_id, container, host = self.library
+        found = {}
+        for file in sorted(host.glob("*.mp4")):
+            path = f"{container}/{file.name}"
+            item_id = hashlib.md5(path.encode()).hexdigest()
+            found[path] = Item(item_id, file.stem, path)
+            self.items[item_id] = found[path]
+        self._pending, self._delay_left = found, self.scan_delay
 
     def __enter__(self) -> FakeJellyfin:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()

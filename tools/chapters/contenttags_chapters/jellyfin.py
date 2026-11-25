@@ -142,6 +142,32 @@ class JellyfinClient:
             raise ApiError("GET /Items: unexpected response") from None
         return {i["Id"]: Item(i["Id"], i.get("Name") or i["Id"], i.get("Path") or "") for i in found}
 
+    def library_id(self, container_folder: str) -> str | None:
+        """The id of the library whose folders include container_folder, or None."""
+        try:
+            folders = json.loads(self._call("GET", "/Library/VirtualFolders"))
+            for folder in folders:
+                if container_folder in (folder.get("Locations") or []):
+                    return folder["ItemId"]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ApiError("GET /Library/VirtualFolders: unexpected response") from None
+        return None
+
+    def scan(self, library_id: str) -> None:
+        """Looks for new and removed files in one library ("Scan library" on its card); runs in the background."""
+        query = urlencode({"Recursive": "true", "metadataRefreshMode": "Default", "imageRefreshMode": "Default",
+                           "replaceAllMetadata": "false", "replaceAllImages": "false"})
+        self._call("POST", f"/Items/{quote(library_id)}/Refresh?{query}")
+
+    def children(self, library_id: str) -> dict[str, Item]:
+        """The library's videos, keyed by their container path."""
+        query = urlencode({"ParentId": library_id, "Recursive": "true", "IncludeItemTypes": "Video", "Fields": "Path"})
+        try:
+            found = json.loads(self._call("GET", f"/Items?{query}"))["Items"]
+            return {i["Path"]: Item(i["Id"], i.get("Name") or i["Id"], i["Path"]) for i in found if i.get("Path")}
+        except (ValueError, KeyError, TypeError):
+            raise ApiError("GET /Items: unexpected response") from None
+
     def refresh(self, item_id: str) -> None:
         """Re-reads the file's details, chapters included ("Search for missing metadata" in the web UI).
 

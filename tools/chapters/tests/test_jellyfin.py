@@ -111,5 +111,59 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn(secret, str(caught.exception))
 
 
+class LibraryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.host = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def fake(self) -> FakeJellyfin:
+        fake = FakeJellyfin({})
+        fake.library = ("l" * 32, "/media/supercuts", self.host)
+        return fake
+
+    def test_library_id_found_and_missing(self):
+        with self.fake() as fake:
+            client = JellyfinClient(fake.url, fake.key)
+            self.assertEqual(client.library_id("/media/supercuts"), "l" * 32)
+            self.assertIsNone(client.library_id("/media/other"))
+
+    def test_scan_then_children_lists_new_files(self):
+        with self.fake() as fake:
+            client = JellyfinClient(fake.url, fake.key)
+            self.assertEqual(client.children("l" * 32), {})
+            (self.host / "x.mp4").write_bytes(b"")
+            client.scan("l" * 32)
+            children = client.children("l" * 32)
+        self.assertEqual(list(children), ["/media/supercuts/x.mp4"])
+        self.assertEqual(children["/media/supercuts/x.mp4"].name, "x")
+        scan = [p for p in fake.posts() if p.startswith(f"/Items/{'l' * 32}/Refresh")]
+        self.assertEqual(len(scan), 1)
+        self.assertEqual(parse_qs(urlsplit(scan[0]).query)["Recursive"], ["true"])
+        listing = [p for m, p in fake.requests if m == "GET" and "ParentId" in p][-1]
+        query = parse_qs(urlsplit(listing).query)
+        self.assertEqual((query["ParentId"], query["Recursive"], query["Fields"]), (["l" * 32], ["true"], ["Path"]))
+
+    def test_scan_delay(self):
+        with self.fake() as fake:
+            fake.scan_delay = 1
+            client = JellyfinClient(fake.url, fake.key)
+            (self.host / "x.mp4").write_bytes(b"")
+            client.scan("l" * 32)
+            self.assertEqual(client.children("l" * 32), {})
+            self.assertEqual(list(client.children("l" * 32)), ["/media/supercuts/x.mp4"])
+
+    def test_api_key_not_in_errors(self):
+        secret = "s3cr3t" * 5
+        with self.fake() as fake:
+            fake.fail_refresh = True
+            with self.assertRaises(ApiError) as caught:
+                JellyfinClient(fake.url, fake.key).scan("l" * 32)
+            self.assertIn("500", str(caught.exception))
+            with self.assertRaises(ApiError) as caught:
+                JellyfinClient(fake.url, secret).library_id("/media/supercuts")
+        self.assertNotIn(secret, str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
