@@ -32,4 +32,26 @@ public class TagNameTests
         Assert.True(TagName.TryNormalize(new string('a', 64), out _));
         Assert.False(TagName.TryNormalize(new string('a', 65), out _));
     }
+
+    [Theory]
+    [InlineData("a,b", new[] { "a", "b" })]
+    [InlineData("B,a", new[] { "a", "b" })]
+    [InlineData("a,a", new[] { "a" })]
+    [InlineData("barking", new[] { "barking" })]
+    public void TryParseSet_NormalizesSortsAndDedupes(string csv, string[] expected)
+    {
+        Assert.True(TagName.TryParseSet(csv, out var tags));
+        Assert.Equal(expected, tags);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("a,,b")]
+    [InlineData("a,not valid")]
+    [InlineData("a+b")]
+    public void TryParseSet_RejectsEmptyOrInvalid(string? csv)
+    {
+        Assert.False(TagName.TryParseSet(csv, out _));
+    }
 }

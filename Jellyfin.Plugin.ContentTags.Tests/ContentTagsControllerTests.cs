@@ -205,6 +205,126 @@ public sealed class ContentTagsControllerTests : IDisposable
         Assert.Empty(controller.GetTags().Value!);
     }
 
+    [Fact]
+    public void GetGroups_OneEntryPerExactSet_SortedByKey()
+    {
+        var rex = AddVideo("Rex");
+        var c = Controller(UserA);
+        c.CreateMoment(Request(rex, 10_000_000, "chase"));
+        c.CreateMoment(Request(rex, 20_000_000, "dialogue", "chase"));
+        c.CreateMoment(Request(rex, 30_000_000, "chase", "dialogue"));
+        c.CreateMoment(Request(rex, 40_000_000, "chase_x"));
+
+        var groups = c.GetGroups().Value!;
+
+        Assert.Equal(
+            new[] { ("chase", 1), ("chase,dialogue", 2), ("chase_x", 1) },
+            groups.Select(g => (string.Join(",", g.Tags), g.MomentCount)));
+    }
+
+    [Fact]
+    public void GetGroups_OmitsGroupsWithOnlyHiddenMoments()
+    {
+        var visible = AddVideo("Visible");
+        var hidden = AddVideo("Hidden");
+        var c = Controller(UserA);
+        c.CreateMoment(Request(visible, 10_000_000, "a"));
+        c.CreateMoment(Request(hidden, 10_000_000, "a"));
+        c.CreateMoment(Request(hidden, 20_000_000, "a", "b"));
+        _visible.Remove(hidden);
+
+        var group = Assert.Single(c.GetGroups().Value!);
+        Assert.Equal(new[] { "a" }, group.Tags);
+        Assert.Equal(1, group.MomentCount);
+        Assert.IsType<NotFoundResult>(c.GetGroupMoments("a,b").Result);
+    }
+
+    [Fact]
+    public void GetGroupMoments_ExactMatchOnly_AnyOrderAndCase()
+    {
+        var rex = AddVideo("Rex");
+        var c = Controller(UserA);
+        c.CreateMoment(Request(rex, 10_000_000, "a"));
+        var both = c.CreateMoment(Request(rex, 20_000_000, "a", "b")).Value!;
+
+        Assert.Equal(both.MomentId, Assert.Single(c.GetGroupMoments("B,a").Value!).MomentId);
+        Assert.Single(c.GetGroupMoments("a").Value!);
+    }
+
+    [Fact]
+    public void GetGroupMoments_SortedByItemNameThenPosition()
+    {
+        var zeta = AddVideo("Zeta");
+        var alpha = AddVideo("alpha");
+        var c = Controller(UserA);
+        c.CreateMoment(Request(zeta, 5, "a", "b"));
+        c.CreateMoment(Request(alpha, 900_000_000, "a", "b"));
+        c.CreateMoment(Request(alpha, 20_000_000, "a", "b"));
+
+        Assert.Equal(
+            new[] { (alpha, 20_000_000L), (alpha, 900_000_000L), (zeta, 5L) },
+            c.GetGroupMoments("a,b").Value!.Select(m => (m.ItemId, m.PositionTicks)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("a,,b")]
+    [InlineData("not valid")]
+    public void GroupRoutes_BadTags_Return400(string? tags)
+    {
+        var c = Controller(UserA);
+        Assert.IsAssignableFrom<BadRequestObjectResult>(c.GetGroupMoments(tags).Result);
+        Assert.IsAssignableFrom<BadRequestObjectResult>(c.DeleteGroup(tags));
+    }
+
+    [Fact]
+    public void GetGroupMoments_UnknownGroup_Returns404()
+    {
+        Assert.IsType<NotFoundResult>(Controller(UserA).GetGroupMoments("a").Result);
+    }
+
+    [Fact]
+    public void DeleteMoment_Own_Returns204_OtherUsers_Returns404()
+    {
+        var rex = AddVideo("Rex");
+        var moment = Controller(UserA).CreateMoment(Request(rex, 1, "a", "b")).Value!;
+
+        Assert.IsType<NotFoundResult>(Controller(UserB).DeleteMoment(moment.MomentId));
+        Assert.Single(Controller(UserA).GetGroups().Value!);
+
+        Assert.IsType<NoContentResult>(Controller(UserA).DeleteMoment(moment.MomentId));
+        Assert.Empty(Controller(UserA).GetGroups().Value!);
+        Assert.Empty(Controller(UserA).GetTags().Value!);
+    }
+
+    [Fact]
+    public void DeleteGroup_DeletesHiddenMomentsToo_LeavesOtherGroups()
+    {
+        var visible = AddVideo("Visible");
+        var hidden = AddVideo("Hidden");
+        var c = Controller(UserA);
+        c.CreateMoment(Request(visible, 10_000_000, "a", "b"));
+        c.CreateMoment(Request(hidden, 10_000_000, "a", "b"));
+        c.CreateMoment(Request(visible, 20_000_000, "a"));
+        _visible.Remove(hidden);
+
+        Assert.IsType<NoContentResult>(c.DeleteGroup("b,a"));
+
+        _visible[hidden] = new Video { Id = hidden, Name = "Hidden" };
+        Assert.Equal(new[] { "a" }, Assert.Single(c.GetGroups().Value!).Tags);
+    }
+
+    [Fact]
+    public void DeleteGroup_OtherUsersGroup_Returns404AndLeavesDataIntact()
+    {
+        var rex = AddVideo("Rex");
+        Controller(UserA).CreateMoment(Request(rex, 1, "a", "b"));
+
+        Assert.IsType<NotFoundResult>(Controller(UserB).DeleteGroup("a,b"));
+        Assert.Single(Controller(UserA).GetGroups().Value!);
+    }
+
     private static CreateMomentRequest Request(Guid item, long position, params string[] tags)
         => new() { ItemId = item, PositionTicks = position, Tags = tags };
 

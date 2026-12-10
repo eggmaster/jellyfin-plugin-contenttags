@@ -21,6 +21,8 @@ public class ContentTagsController : ControllerBase
     // Same value as Jellyfin.Api.Constants.InternalClaimTypes.UserId (Jellyfin.Api isn't on NuGet).
     private const string UserIdClaim = "Jellyfin-UserId";
 
+    private const string InvalidTags = "Invalid tags: give comma-separated tag names (letters, digits and underscores).";
+
     private readonly ContentTagStore _store;
     private readonly ILibraryManager _libraryManager;
 
@@ -79,15 +81,80 @@ public class ContentTagsController : ControllerBase
             return NotFound();
         }
 
-        var items = new Dictionary<Guid, BaseItem?>();
-        return moments
-            .Select(m => (Moment: m, Item: Lookup(userId, m.ItemId, items)))
-            .Where(x => x.Item is not null)
-            .Select(x => ToDto(x.Moment, x.Item!))
-            .OrderBy(d => d.ItemName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(d => d.ItemId)
-            .ThenBy(d => d.PositionTicks)
+        return VisibleSorted(userId, moments);
+    }
+
+    /// <summary>
+    /// Lists the caller's exact tag sets with visible moment counts.
+    /// </summary>
+    /// <returns>The groups, sorted by their comma-joined tags.</returns>
+    [HttpGet("Groups")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IReadOnlyList<GroupDto>> GetGroups()
+    {
+        var userId = UserId;
+        var visible = new Dictionary<Guid, bool>();
+        return _store.GetAllMoments(userId)
+            .Where(m => IsVisible(userId, m.ItemId, visible))
+            .GroupBy(m => string.Join(",", m.Tags), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new GroupDto { Tags = g.First().Tags, MomentCount = g.Count() })
             .ToList();
+    }
+
+    /// <summary>
+    /// Lists the moments whose tags are exactly a set.
+    /// </summary>
+    /// <param name="tags">The tag set, comma-separated, any order or case.</param>
+    /// <returns>The visible moments, sorted by video name then position.</returns>
+    [HttpGet("Groups/Moments")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<MomentDto>> GetGroupMoments([FromQuery] string? tags)
+    {
+        if (!TagName.TryParseSet(tags, out var set))
+        {
+            return BadRequest(InvalidTags);
+        }
+
+        var userId = UserId;
+        var moments = VisibleSorted(
+            userId,
+            _store.GetAllMoments(userId).Where(m => m.Tags.SequenceEqual(set, StringComparer.Ordinal)));
+        return moments.Count == 0 ? NotFound() : moments;
+    }
+
+    /// <summary>
+    /// Deletes one of the caller's moments with all its tags.
+    /// </summary>
+    /// <param name="momentId">The moment id.</param>
+    /// <returns>No content.</returns>
+    [HttpDelete("Moments/{momentId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult DeleteMoment([FromRoute] long momentId)
+    {
+        return _store.DeleteMoment(UserId, momentId) ? NoContent() : NotFound();
+    }
+
+    /// <summary>
+    /// Deletes all of the caller's moments whose tags are exactly a set, including those on hidden videos.
+    /// </summary>
+    /// <param name="tags">The tag set, comma-separated, any order or case.</param>
+    /// <returns>No content.</returns>
+    [HttpDelete("Groups")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult DeleteGroup([FromQuery] string? tags)
+    {
+        if (!TagName.TryParseSet(tags, out var set))
+        {
+            return BadRequest(InvalidTags);
+        }
+
+        return _store.DeleteGroup(UserId, set) > 0 ? NoContent() : NotFound();
     }
 
     /// <summary>
@@ -168,6 +235,19 @@ public class ContentTagsController : ControllerBase
         }
 
         return NoContent();
+    }
+
+    private List<MomentDto> VisibleSorted(Guid userId, IEnumerable<StoredMoment> moments)
+    {
+        var items = new Dictionary<Guid, BaseItem?>();
+        return moments
+            .Select(m => (Moment: m, Item: Lookup(userId, m.ItemId, items)))
+            .Where(x => x.Item is not null)
+            .Select(x => ToDto(x.Moment, x.Item!))
+            .OrderBy(d => d.ItemName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.ItemId)
+            .ThenBy(d => d.PositionTicks)
+            .ToList();
     }
 
     private static MomentDto ToDto(StoredMoment moment, BaseItem item) => new()

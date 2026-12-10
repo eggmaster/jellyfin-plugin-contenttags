@@ -1,4 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.ContentTags;
@@ -28,6 +31,35 @@ public static partial class TagName
         }
 
         normalized = input.ToLowerInvariant();
+        return true;
+    }
+
+    /// <summary>
+    /// Parses a comma-separated tag set: each name normalized, duplicates dropped, sorted ordinally.
+    /// </summary>
+    /// <param name="csv">The raw input, e.g. "B,a".</param>
+    /// <param name="tags">The normalized set when valid; otherwise null.</param>
+    /// <returns>Whether the input is a non-empty list of valid tag names.</returns>
+    public static bool TryParseSet(string? csv, [NotNullWhen(true)] out IReadOnlyList<string>? tags)
+    {
+        tags = null;
+        if (string.IsNullOrEmpty(csv))
+        {
+            return false;
+        }
+
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var part in csv.Split(','))
+        {
+            if (!TryNormalize(part, out var name))
+            {
+                return false;
+            }
+
+            names.Add(name);
+        }
+
+        tags = names.ToList();
         return true;
     }
 

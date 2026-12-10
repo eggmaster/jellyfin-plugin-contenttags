@@ -16,6 +16,18 @@ public sealed class TagSummaryDto
 }
 
 /// <summary>
+/// An exact tag set and how many visible moments carry exactly it.
+/// </summary>
+public sealed class GroupDto
+{
+    /// <summary>Gets the tag names, sorted.</summary>
+    public required IReadOnlyList<string> Tags { get; init; }
+
+    /// <summary>Gets the number of moments visible to the user.</summary>
+    public required int MomentCount { get; init; }
+}
+
+/// <summary>
 /// A tagged moment.
 /// </summary>
 public sealed class MomentDto
