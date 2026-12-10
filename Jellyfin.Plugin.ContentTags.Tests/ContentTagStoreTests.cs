@@ -176,4 +176,64 @@ public sealed class ContentTagStoreTests : IDisposable
 
         Assert.Single(_store.GetMoments(U1, "barking")!);
     }
+
+    [Fact]
+    public void GetAllMoments_ReturnsUsersMomentsWithSortedTags()
+    {
+        _store.AddMoment(U1, I1, 100, new[] { "digging", "barking" });
+        _store.AddMoment(U1, I2, 900_000_000, new[] { "howling" });
+        _store.AddMoment(U2, I1, 100, new[] { "other" });
+
+        var all = _store.GetAllMoments(U1);
+
+        Assert.Equal(2, all.Count);
+        Assert.Contains(all, m => m.ItemId == I1 && m.Tags.SequenceEqual(new[] { "barking", "digging" }));
+        Assert.Contains(all, m => m.ItemId == I2 && m.Tags.SequenceEqual(new[] { "howling" }));
+    }
+
+    [Fact]
+    public void DeleteMoment_RemovesMomentAndOrphanTags()
+    {
+        var keep = _store.AddMoment(U1, I1, 100, new[] { "barking" });
+        var gone = _store.AddMoment(U1, I1, 900_000_000, new[] { "barking", "digging" });
+
+        Assert.True(_store.DeleteMoment(U1, gone.MomentId));
+
+        Assert.Equal(new[] { keep.MomentId }, _store.GetAllMoments(U1).Select(m => m.MomentId));
+        Assert.Equal(new[] { "barking" }, _store.GetTags(U1).Select(t => t.Name));
+    }
+
+    [Fact]
+    public void DeleteMoment_OtherUser_ReturnsFalseAndKeepsIt()
+    {
+        var moment = _store.AddMoment(U1, I1, 100, new[] { "barking" });
+
+        Assert.False(_store.DeleteMoment(U2, moment.MomentId));
+        Assert.Single(_store.GetAllMoments(U1));
+    }
+
+    [Fact]
+    public void DeleteGroup_DeletesExactMatchesOnly()
+    {
+        _store.AddMoment(U1, I1, 100, new[] { "barking" });
+        _store.AddMoment(U1, I1, 900_000_000, new[] { "barking", "digging" });
+        _store.AddMoment(U1, I2, 100, new[] { "barking", "digging" });
+        _store.AddMoment(U2, I1, 100, new[] { "barking", "digging" });
+
+        Assert.Equal(2, _store.DeleteGroup(U1, new[] { "barking", "digging" }));
+
+        var left = Assert.Single(_store.GetAllMoments(U1));
+        Assert.Equal(new[] { "barking" }, left.Tags);
+        Assert.Equal(new[] { "barking" }, _store.GetTags(U1).Select(t => t.Name));
+        Assert.Single(_store.GetAllMoments(U2));
+    }
+
+    [Fact]
+    public void DeleteGroup_NoMatch_ReturnsZero()
+    {
+        _store.AddMoment(U1, I1, 100, new[] { "barking", "digging" });
+
+        Assert.Equal(0, _store.DeleteGroup(U1, new[] { "barking" }));
+        Assert.Single(_store.GetAllMoments(U1));
+    }
 }

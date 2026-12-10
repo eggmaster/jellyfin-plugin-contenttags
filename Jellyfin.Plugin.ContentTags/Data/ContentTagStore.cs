@@ -262,6 +262,68 @@ public sealed class ContentTagStore : IDisposable
         return deleted > 0;
     }
 
+    /// <summary>
+    /// Gets all of the user's moments.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <returns>The moments, ordered by video then position, each with its tags sorted.</returns>
+    public IReadOnlyList<StoredMoment> GetAllMoments(Guid userId)
+    {
+        using var connection = Open();
+        return ReadAllMoments(connection, null, userId);
+    }
+
+    /// <summary>
+    /// Deletes one of the user's moments with all its tags; tags left with no moments are removed.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="momentId">The moment id.</param>
+    /// <returns>Whether the user had the moment.</returns>
+    public bool DeleteMoment(Guid userId, long momentId)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        int deleted;
+        using (var command = Command(connection, transaction, "DELETE FROM moments WHERE id = $m AND user_id = $u;"))
+        {
+            command.Parameters.AddWithValue("$m", momentId);
+            command.Parameters.AddWithValue("$u", Key(userId));
+            deleted = command.ExecuteNonQuery();
+        }
+
+        RemoveOrphans(connection, transaction, userId);
+        transaction.Commit();
+        return deleted > 0;
+    }
+
+    /// <summary>
+    /// Deletes the user's moments whose tags are exactly the given set; tags left with no moments are removed.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="tags">Normalized tag names, sorted ordinally.</param>
+    /// <returns>The number of moments deleted.</returns>
+    public int DeleteGroup(Guid userId, IReadOnlyList<string> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        var ids = ReadAllMoments(connection, transaction, userId)
+            .Where(m => m.Tags.SequenceEqual(tags, StringComparer.Ordinal))
+            .Select(m => m.MomentId)
+            .ToList();
+        foreach (var id in ids)
+        {
+            using var command = Command(connection, transaction, "DELETE FROM moments WHERE id = $m AND user_id = $u;");
+            command.Parameters.AddWithValue("$m", id);
+            command.Parameters.AddWithValue("$u", Key(userId));
+            command.ExecuteNonQuery();
+        }
+
+        RemoveOrphans(connection, transaction, userId);
+        transaction.Commit();
+        return ids.Count;
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -309,6 +371,37 @@ public sealed class ContentTagStore : IDisposable
         command.Parameters.AddWithValue("$u", Key(userId));
         command.Parameters.AddWithValue("$n", tag);
         return command.ExecuteScalar() is long id ? id : null;
+    }
+
+    private static List<StoredMoment> ReadAllMoments(SqliteConnection connection, SqliteTransaction? transaction, Guid userId)
+    {
+        using var command = Command(connection, transaction, """
+            SELECT m.id, m.item_id, m.position_ticks, t.name FROM moments m
+            JOIN moment_tags mt ON mt.moment_id = m.id
+            JOIN tags t ON t.id = mt.tag_id
+            WHERE m.user_id = $u
+            ORDER BY m.item_id, m.position_ticks, m.id, t.name;
+            """);
+        command.Parameters.AddWithValue("$u", Key(userId));
+
+        var result = new List<StoredMoment>();
+        long? current = null;
+        List<string>? tags = null;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var id = reader.GetInt64(0);
+            if (id != current)
+            {
+                current = id;
+                tags = new List<string>();
+                result.Add(new StoredMoment(id, Guid.Parse(reader.GetString(1)), reader.GetInt64(2), tags));
+            }
+
+            tags!.Add(reader.GetString(3));
+        }
+
+        return result;
     }
 
     private static StoredMoment? ReadMoment(SqliteConnection connection, SqliteTransaction? transaction, Guid userId, long momentId)
