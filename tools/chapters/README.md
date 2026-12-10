@@ -49,19 +49,26 @@ nothing failed; 1 means a video failed or a refresh failed; 2 means `--only` mat
 
 # Tag supercuts
 
-`python3 -m contenttags_chapters.supercuts` builds one video per tag, `~/jelly/supercuts/<tag>.mp4`,
+`python3 -m contenttags_chapters.supercuts` builds one video per tag and per tag set, `~/jelly/supercuts/<key>.mp4`,
 that plays every tagged stretch back to back, and syncs the **Tag Supercuts** library in Jellyfin.
+
+- **Which supercuts:** one per single tag (`chase.mp4`), plus one per multi-tag set that some moment has
+  exactly (`action+chase.mp4`: tags sorted, joined with `+`; the video's title is `action + chase`).
+- **What's in one ("contains"):** every moment whose tags include all of the set's tags, decided per moment.
+  `chase.mp4` holds every chase moment whatever else it carries; a moment tagged only `a` next to one tagged
+  only `b` doesn't make an `a+b` clip.
+- A set whose file name would be over 200 bytes is reported as failed before anything is encoded.
 
 - A clip runs from the source video's chapter for the moment (5 s before it) to the start of that video's next
   chapter, or to its end. Clips are ordered by source name, then time. Each clip is a chapter in the supercut,
-  named `<source> <h:mm:ss>` after the tag's earliest moment in it.
+  named `<source> <h:mm:ss>` after the set's earliest moment in it.
 - Clips are re-encoded to 1920×1080, 30 fps, H.264 (NVENC on the GPU), AAC 48 kHz stereo, then joined
   without re-encoding. Each supercut is built and checked in the scratch folder, then swapped in
   (mode 0644, the folder's SELinux label).
-- **Every run rebuilds every tag.** A tag with no moments left loses its supercut. Only files carrying the
+- **Every run rebuilds every set.** A tag or set no moment carries any more loses its supercut. Only files carrying the
   tool's `content_tags_supercut=1` tag are ever replaced or removed; anything else in the folder is left alone.
 - **A source that can't be read** (file missing on disk, outside the library folders, probe fails, no audio)
-  fails every tag using it: their old supercuts stay, and nothing is removed during that run.
+  fails every set using it: their old supercuts stay, and nothing is removed during that run.
 - Moments on videos Jellyfin no longer has count as untagged (the Tags tab hides them, so they can't be
   untagged by hand); the run says how many it ignored.
 - Moments tagged inside a supercut are ignored here and by the chapter tool.
@@ -78,8 +85,9 @@ that plays every tagged stretch back to back, and syncs the **Tag Supercuts** li
 ## Running
 
 ```bash
-python3 -m contenttags_chapters.supercuts --dry-run       # each tag's clips and length; nothing written
+python3 -m contenttags_chapters.supercuts --dry-run       # each tag's and set's clips and length; nothing written
 python3 -m contenttags_chapters.supercuts --only explosion  # one tag; removes nothing
+python3 -m contenttags_chapters.supercuts --only "chase+action"  # one set (any order); removes nothing
 python3 -m contenttags_chapters.supercuts                 # rebuild all, remove stale, sync Jellyfin
 ```
 
@@ -91,7 +99,7 @@ list are still re-read. Avoid tag names Jellyfin treats as extras or parts (`*_s
 their supercuts never show up.
 
 Statuses: `rewritten`, `would write`, `removed`, `would remove`, `left alone` (not ours), `failed`.
-Exit code 0 means nothing failed; 1 means a tag failed or the sync failed; 2 means `--only` matched no tag.
+Exit code 0 means nothing failed; 1 means a supercut failed or the sync failed; 2 means `--only` matched no tag or set.
 
 ## Tests
 

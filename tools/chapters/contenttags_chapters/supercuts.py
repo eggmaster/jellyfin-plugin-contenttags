@@ -1,4 +1,4 @@
-"""One run: rebuild every tag's supercut video and sync the Tag Supercuts library."""
+"""One run: rebuild every tag set's supercut video and sync the Tag Supercuts library."""
 
 from __future__ import annotations
 
@@ -24,13 +24,16 @@ from .store import read_moments
 from .supercut_media import (
     CPU, NVENC, Profile, check_encoder, check_supercut, encode_clip, has_supercut_marker, install, join_clips,
 )
-from .supercut_plan import Clip, Source, clock, plan_clips, supercut_chapters, unreadable_tags
+from .supercut_plan import (
+    Clip, Source, clock, parse_key, plan_clips, set_title, supercut_chapters, supercut_sets, unreadable_keys,
+)
 
 STATUSES = ("rewritten", "would write", "removed", "would remove", "left alone", "failed")
 SCRATCH_PREFIX = "supercut-"
 CONTAINER_LABEL = b"container_file_t"
 SYNC_TIMEOUT_S = 120
 SYNC_POLL_S = 2
+MAX_NAME_BYTES = 200
 
 
 class SupercutsNotReady(Exception):
@@ -111,7 +114,7 @@ def _build(tag: str, clips: list[Clip], settings: Settings, profile: Profile, ou
             parts.append(part)
         chapters = supercut_chapters(clips, durations)
         joined = work / f"{tag}.mp4"
-        join_clips(parts, chapters, tag, joined)
+        join_clips(parts, chapters, set_title(tag), joined)
         problems = check_supercut(joined, chapters, sum(durations))
         if problems:
             return TagOutcome(tag, "failed", "check failed: " + "; ".join(problems), len(clips))
@@ -200,8 +203,9 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
             unreadable[item_id] = name
             print(f"unreadable    {name} — {why}", file=out)
 
-    clips = plan_clips(moments, sources)
-    blocked = unreadable_tags(moments, set(unreadable))
+    sets = supercut_sets(moments)
+    clips = plan_clips(moments, sources, sets)
+    blocked = unreadable_keys(moments, set(unreadable), sets)
     tags = sorted(set(clips) | blocked)
     if only is not None:
         if only not in tags:
@@ -219,8 +223,12 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
         for tag in tags:
             tag_clips = clips.get(tag, [])
             planned_ms = sum(c.end_ms - c.start_ms for c in tag_clips)
-            if tag in blocked:
-                names = sorted({unreadable[i] for i in unreadable if tag in unreadable_tags(moments, {i})})
+            name_bytes = len(f"{tag}.mp4".encode())
+            if name_bytes > MAX_NAME_BYTES:
+                outcome = TagOutcome(tag, "failed", f"name too long ({name_bytes} bytes, max {MAX_NAME_BYTES})",
+                                     len(tag_clips))
+            elif tag in blocked:
+                names = sorted({unreadable[i] for i in unreadable if tag in unreadable_keys(moments, {i}, sets)})
                 outcome = TagOutcome(tag, "failed", "source unreadable: " + ", ".join(names), len(tag_clips))
             elif dry_run:
                 outcome = TagOutcome(tag, "would write", "", len(tag_clips), planned_ms)
@@ -265,10 +273,10 @@ def run(settings: Settings, client: JellyfinClient, *, dry_run: bool = False, re
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m contenttags_chapters.supercuts",
-        description="Build one video per tag from its tagged moments, then sync the Tag Supercuts library.")
+        description="Build one video per tag and tag set from its tagged moments, then sync the Tag Supercuts library.")
     parser.add_argument("--dry-run", action="store_true", help="show each tag's clips; change nothing")
     parser.add_argument("--no-refresh", action="store_true", help="write files but don't tell Jellyfin")
-    parser.add_argument("--only", metavar="TAG", help="build just this tag (removes nothing)")
+    parser.add_argument("--only", metavar="TAG", help="build just this tag or set, e.g. a+b (removes nothing)")
     parser.add_argument("--cpu", action="store_true", help="encode with libx264 instead of the GPU (much slower)")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE, help=f"settings file (default {DEFAULT_ENV_FILE})")
     args = parser.parse_args(argv)
@@ -277,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_settings(args.env_file)
         client = JellyfinClient(settings.url, settings.api_key)
         outcomes, sync_failed = run(settings, client, dry_run=args.dry_run, refresh=not args.no_refresh,
-                                    only=args.only.lower() if args.only else None, profile=CPU if args.cpu else NVENC)
+                                    only=parse_key(args.only) if args.only else None, profile=CPU if args.cpu else NVENC)
     except (SettingsError, ApiError, RunLocked, SupercutsNotReady, OSError, sqlite3.Error) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1

@@ -14,6 +14,7 @@ from contenttags_chapters.jellyfin import Item, JellyfinClient, Settings
 from contenttags_chapters.media import MediaError, probe
 from contenttags_chapters.run import RunLocked
 from contenttags_chapters.supercut_media import Profile, check_supercut, has_supercut_marker
+from contenttags_chapters.supercut_plan import set_key
 from contenttags_chapters.supercuts import SupercutsNotReady, main, run
 from tests.fakes import FakeJellyfin, make_db
 from tests.media_fixtures import make_mp4
@@ -78,7 +79,7 @@ class SupercutsTests(unittest.TestCase):
 
     def test_full_run_builds_each_tag(self):
         outcomes, sync_failed, out = self.run_tool()
-        self.assertEqual({t: o.status for t, o in outcomes.items()}, {"a": "rewritten", "b": "rewritten"})
+        self.assertEqual({t: o.status for t, o in outcomes.items()}, {"a": "rewritten", "b": "rewritten", "a+b": "rewritten"})
         self.assertFalse(sync_failed)
         a, b = probe(self.cuts / "a.mp4"), probe(self.cuts / "b.mp4")
         self.assertEqual([c.title for c in a.chapters], ["One 0:00:03", "One 0:00:06"])
@@ -88,14 +89,14 @@ class SupercutsTests(unittest.TestCase):
         posts = self.fake.posts()
         self.assertEqual(posts.count("/Library/Refresh"), 1)
         full = [p for p in posts if "FullRefresh" in p]
-        self.assertEqual(len(full), 2)
+        self.assertEqual(len(full), 3)
         self.assertIn("clip 2/2", out)
-        self.assertIn("2 tag(s): 2 rewritten", out)
+        self.assertIn("3 tag(s): 3 rewritten", out)
         self.assertEqual(list(self.scratch.glob("supercut-*")), [])
 
     def test_dry_run_writes_nothing(self):
         outcomes, _, out = self.run_tool(dry_run=True)
-        self.assertEqual({t: o.status for t, o in outcomes.items()}, {"a": "would write", "b": "would write"})
+        self.assertEqual({t: o.status for t, o in outcomes.items()}, {"a": "would write", "b": "would write", "a+b": "would write"})
         self.assertEqual(list(self.cuts.iterdir()), [])
         self.assertEqual(self.fake.posts(), [])
         self.assertFalse(self.scratch.exists())
@@ -175,6 +176,28 @@ class SupercutsTests(unittest.TestCase):
         self.assertEqual(list(outcomes), ["a"])
         self.assertTrue((self.cuts / "b.mp4").exists())
 
+    def test_set_supercut_built_with_title(self):
+        with mock.patch.object(supercuts, "join_clips", wraps=supercuts.join_clips) as join:
+            outcomes, _, _ = self.run_tool(only="a+b")
+        self.assertEqual(list(outcomes), ["a+b"])
+        self.assertEqual([c.title for c in probe(self.cuts / "a+b.mp4").chapters], ["One 0:00:06"])
+        self.assertEqual(join.call_args.args[2], "a + b")
+
+    def test_name_too_long_fails_before_encoding(self):
+        long_tags = ["x" * 60 + s for s in "abcd"]
+        make_db(self.db, [("u1", ID1, 8 * S, long_tags)])
+        with mock.patch.object(supercuts, "encode_clip", wraps=supercuts.encode_clip) as enc:
+            outcomes, _, _ = self.run_tool(only=set_key(long_tags))
+        (outcome,) = outcomes.values()
+        self.assertEqual(outcome.status, "failed")
+        self.assertIn("name too long", outcome.detail)
+        enc.assert_not_called()
+
+    def test_main_only_accepts_set(self):
+        code, out, _ = self.main("--dry-run", "--only", "B+A")
+        self.assertEqual(code, 0)
+        self.assertIn("a+b", out)
+
     def test_main_dry_run(self):
         code, out, _ = self.main("--dry-run", "--cpu")
         self.assertEqual(code, 0)
@@ -244,7 +267,7 @@ class SupercutsTests(unittest.TestCase):
         self.fake.unlisted = {"x_sample.mp4"}
         outcomes, sync_failed, _ = self.run_tool()
         self.assertFalse(sync_failed)
-        self.assertEqual(len([p for p in self.fake.posts() if "FullRefresh" in p]), 2)
+        self.assertEqual(len([p for p in self.fake.posts() if "FullRefresh" in p]), 3)
 
     def test_sync_timeout_still_refreshes_listed(self):
         self.run_tool()

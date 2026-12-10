@@ -2,7 +2,9 @@ import unittest
 from pathlib import Path
 
 from contenttags_chapters.chapters import Chapter, Moment
-from contenttags_chapters.supercut_plan import Clip, Source, clock, plan_clips, supercut_chapters, unreadable_tags
+from contenttags_chapters.supercut_plan import (
+    Clip, Source, clock, parse_key, plan_clips, set_key, set_title, supercut_chapters, supercut_sets, unreadable_keys,
+)
 
 ID1, ID2 = "1" * 32, "2" * 32
 S = 10_000_000  # ticks per second
@@ -42,6 +44,7 @@ class PlanTests(unittest.TestCase):
         one = src(ID1, "One", 100)
         clips = plan_clips({ID1: [m(ID1, 20, "a", "b")]}, {ID1: one})
         self.assertEqual(clips["a"], clips["b"])
+        self.assertEqual(clips["a+b"], clips["a"])
         self.assertEqual(clips["a"], [Clip(one, 15000, 100000, 20000)])
 
     def test_same_tag_neighbours_contiguous(self):
@@ -75,10 +78,33 @@ class PlanTests(unittest.TestCase):
         clips = plan_clips({ID1: [m(ID1, 20, "a")], ID2: [m(ID2, 20, "a", "b")]}, {ID1: one})
         self.assertEqual(clips, {"a": [Clip(one, 15000, 100000, 20000)]})
 
-    def test_unreadable_tags(self):
+    def test_unreadable_keys(self):
         moments = {ID1: [m(ID1, 20, "a")], ID2: [m(ID2, 20, "b", "c"), m(ID2, 40, "a")]}
-        self.assertEqual(unreadable_tags(moments, {ID2}), {"a", "b", "c"})
-        self.assertEqual(unreadable_tags(moments, set()), set())
+        sets = supercut_sets(moments)
+        self.assertEqual(unreadable_keys(moments, {ID2}, sets), {"a", "b", "c", "b+c"})
+        self.assertEqual(unreadable_keys(moments, set(), sets), set())
+
+    def test_supercut_sets_singles_plus_exact_multis(self):
+        moments = {ID1: [m(ID1, 10, "a"), m(ID1, 20, "b", "a"), m(ID1, 30, "a", "b", "c")]}
+        self.assertEqual([set_key(s) for s in supercut_sets(moments)], ["a", "a+b", "a+b+c", "b", "c"])
+
+    def test_set_contains_superset_moments(self):
+        one = src(ID1, "One", 100)
+        clips = plan_clips({ID1: [m(ID1, 20, "a", "b"), m(ID1, 60, "a", "b", "c")]}, {ID1: one})
+        self.assertEqual([c.moment_ms for c in clips["a+b"]], [20000, 60000])
+        self.assertEqual([c.moment_ms for c in clips["a+b+c"]], [60000])
+
+    def test_set_needs_one_moment_carrying_all(self):
+        one = src(ID1, "One", 100)
+        sets = [frozenset("a"), frozenset("b"), frozenset("ab")]
+        clips = plan_clips({ID1: [m(ID1, 20, "a"), m(ID1, 20.5, "b")]}, {ID1: one}, sets)
+        self.assertNotIn("a+b", clips)
+        self.assertIn("a", clips)
+
+    def test_keys_titles_and_parsing(self):
+        self.assertEqual(set_key({"chase", "action"}), "action+chase")
+        self.assertEqual(set_title("action+chase"), "action + chase")
+        self.assertEqual(parse_key("Chase + action"), "action+chase")
 
     def test_supercut_chapters(self):
         beta, alpha = src(ID1, "beta", 100), src(ID2, "Alpha", 100)
