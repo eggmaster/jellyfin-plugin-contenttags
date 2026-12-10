@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Jellyfin.Plugin.ContentTags.Data;
 using MediaBrowser.Controller.Entities;
@@ -113,7 +114,7 @@ public class ContentTagsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<IReadOnlyList<MomentDto>> GetGroupMoments([FromQuery] string? tags)
     {
-        if (!TagName.TryParseSet(tags, out var set))
+        if (!TryParseTagsQuery(tags, out var set))
         {
             return BadRequest(InvalidTags);
         }
@@ -149,7 +150,7 @@ public class ContentTagsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult DeleteGroup([FromQuery] string? tags)
     {
-        if (!TagName.TryParseSet(tags, out var set))
+        if (!TryParseTagsQuery(tags, out var set))
         {
             return BadRequest(InvalidTags);
         }
@@ -235,6 +236,13 @@ public class ContentTagsController : ControllerBase
         }
 
         return NoContent();
+    }
+
+    // A repeated tags= would otherwise bind only its first value and act on the wrong group.
+    private bool TryParseTagsQuery(string? tags, [NotNullWhen(true)] out IReadOnlyList<string>? set)
+    {
+        set = null;
+        return Request.Query["tags"].Count <= 1 && TagName.TryParseSet(tags, out set);
     }
 
     private List<MomentDto> VisibleSorted(Guid userId, IEnumerable<StoredMoment> moments)

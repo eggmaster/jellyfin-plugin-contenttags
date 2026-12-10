@@ -325,6 +325,19 @@ public sealed class ContentTagsControllerTests : IDisposable
         Assert.Single(Controller(UserA).GetGroups().Value!);
     }
 
+    [Fact]
+    public void GroupRoutes_RepeatedTagsParameter_Return400AndDeleteNothing()
+    {
+        var rex = AddVideo("Rex");
+        Controller(UserA).CreateMoment(Request(rex, 1, "a"));
+        var c = Controller(UserA);
+        c.HttpContext.Request.QueryString = new QueryString("?tags=a&tags=b");
+
+        Assert.IsAssignableFrom<BadRequestObjectResult>(c.DeleteGroup("a"));
+        Assert.IsAssignableFrom<BadRequestObjectResult>(c.GetGroupMoments("a").Result);
+        Assert.Single(Controller(UserA).GetGroups().Value!);
+    }
+
     private static CreateMomentRequest Request(Guid item, long position, params string[] tags)
         => new() { ItemId = item, PositionTicks = position, Tags = tags };
 
