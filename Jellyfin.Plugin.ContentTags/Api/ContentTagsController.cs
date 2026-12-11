@@ -170,25 +170,14 @@ public class ContentTagsController : ControllerBase
     public ActionResult<MomentDto> CreateMoment([FromBody] CreateMomentRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Tags is null || request.Tags.Count == 0)
-        {
-            return BadRequest("At least one tag is required.");
-        }
-
         if (request.PositionTicks < 0)
         {
             return BadRequest("PositionTicks must not be negative.");
         }
 
-        var tags = new List<string>();
-        foreach (var raw in request.Tags)
+        if (!TryNormalizeTags(request.Tags, out var tags, out var error))
         {
-            if (!TagName.TryNormalize(raw, out var tag))
-            {
-                return BadRequest($"Invalid tag name: '{raw}'. Use letters, digits and underscores, up to {TagName.MaxLength} characters.");
-            }
-
-            tags.Add(tag);
+            return error;
         }
 
         var userId = UserId;
@@ -199,6 +188,66 @@ public class ContentTagsController : ControllerBase
         }
 
         return ToDto(_store.AddMoment(userId, request.ItemId, request.PositionTicks, tags), item);
+    }
+
+    /// <summary>
+    /// Gets the caller's current moment in a video: the moment tagging at this position would reuse,
+    /// else the latest one at or before it.
+    /// </summary>
+    /// <param name="itemId">The video item id.</param>
+    /// <param name="positionTicks">The playback position, in ticks.</param>
+    /// <returns>The moment, or no content if there is none.</returns>
+    [HttpGet("Items/{itemId}/Moments/Current")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<MomentDto> GetCurrentMoment([FromRoute] Guid itemId, [FromQuery] long? positionTicks)
+    {
+        if (positionTicks is not long position || position < 0)
+        {
+            return BadRequest("positionTicks is required and must not be negative.");
+        }
+
+        var userId = UserId;
+        var item = _libraryManager.GetItemById<BaseItem>(itemId, userId);
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        var moment = _store.GetCurrentMoment(userId, itemId, position);
+        return moment is null ? NoContent() : ToDto(moment, item);
+    }
+
+    /// <summary>
+    /// Replaces a moment's tags with exactly the given set, keeping its position.
+    /// </summary>
+    /// <param name="momentId">The moment id.</param>
+    /// <param name="request">The new tags.</param>
+    /// <returns>The updated moment.</returns>
+    [HttpPut("Moments/{momentId}/Tags")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<MomentDto> ReplaceTags([FromRoute] long momentId, [FromBody] ReplaceTagsRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TryNormalizeTags(request.Tags, out var tags, out var error))
+        {
+            return error;
+        }
+
+        var userId = UserId;
+        var existing = _store.GetMoment(userId, momentId);
+        var item = existing is null ? null : _libraryManager.GetItemById<BaseItem>(existing.ItemId, userId);
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        var moment = _store.ReplaceTags(userId, momentId, tags);
+        return moment is null ? NotFound() : ToDto(moment, item);
     }
 
     /// <summary>
@@ -236,6 +285,30 @@ public class ContentTagsController : ControllerBase
         }
 
         return NoContent();
+    }
+
+    private bool TryNormalizeTags(IReadOnlyList<string>? raw, out List<string> tags, [NotNullWhen(false)] out ActionResult? error)
+    {
+        tags = new List<string>();
+        error = null;
+        if (raw is null || raw.Count == 0)
+        {
+            error = BadRequest("At least one tag is required.");
+            return false;
+        }
+
+        foreach (var name in raw)
+        {
+            if (!TagName.TryNormalize(name, out var tag))
+            {
+                error = BadRequest($"Invalid tag name: '{name}'. Use letters, digits and underscores, up to {TagName.MaxLength} characters.");
+                return false;
+            }
+
+            tags.Add(tag);
+        }
+
+        return true;
     }
 
     // A repeated tags= would otherwise bind only its first value and act on the wrong group.

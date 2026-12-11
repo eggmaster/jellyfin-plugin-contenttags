@@ -338,6 +338,110 @@ public sealed class ContentTagsControllerTests : IDisposable
         Assert.Single(Controller(UserA).GetGroups().Value!);
     }
 
+    [Fact]
+    public void GetCurrentMoment_ReturnsMomentDto()
+    {
+        var rex = AddVideo("Rex");
+        Controller(UserA).CreateMoment(Request(rex, 100_000_000, "a"));
+
+        var dto = Controller(UserA).GetCurrentMoment(rex, 450_000_000).Value!;
+
+        Assert.Equal("Rex", dto.ItemName);
+        Assert.Equal(100_000_000, dto.PositionTicks);
+        Assert.Equal(new[] { "a" }, dto.Tags);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_None_Returns204()
+    {
+        var rex = AddVideo("Rex");
+
+        Assert.IsType<NoContentResult>(Controller(UserA).GetCurrentMoment(rex, 450_000_000).Result);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    public void GetCurrentMoment_MissingOrNegativePosition_Returns400(long? position)
+    {
+        var rex = AddVideo("Rex");
+
+        Assert.IsType<BadRequestObjectResult>(Controller(UserA).GetCurrentMoment(rex, position).Result);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_HiddenItem_Returns404()
+    {
+        var rex = AddVideo("Rex");
+        Controller(UserA).CreateMoment(Request(rex, 100, "a"));
+        _visible.Remove(rex);
+
+        Assert.IsType<NotFoundResult>(Controller(UserA).GetCurrentMoment(rex, 450_000_000).Result);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_OtherUser_Returns204()
+    {
+        var rex = AddVideo("Rex");
+        Controller(UserA).CreateMoment(Request(rex, 100, "a"));
+
+        Assert.IsType<NoContentResult>(Controller(UserB).GetCurrentMoment(rex, 450_000_000).Result);
+    }
+
+    [Fact]
+    public void ReplaceTags_ReturnsUpdatedMoment()
+    {
+        var rex = AddVideo("Rex");
+        var moment = Controller(UserA).CreateMoment(Request(rex, 100, "A", "b")).Value!;
+
+        var dto = Controller(UserA).ReplaceTags(moment.MomentId, new ReplaceTagsRequest { Tags = new[] { "B", "c" } }).Value!;
+
+        Assert.Equal(moment.MomentId, dto.MomentId);
+        Assert.Equal(new[] { "b", "c" }, dto.Tags);
+        Assert.Equal("Rex", dto.ItemName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("bad-name")]
+    public void ReplaceTags_EmptyOrInvalid_Returns400AndKeepsTags(string? csv)
+    {
+        var tags = csv?.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var rex = AddVideo("Rex");
+        var moment = Controller(UserA).CreateMoment(Request(rex, 100, "a")).Value!;
+
+        var result = Controller(UserA).ReplaceTags(moment.MomentId, new ReplaceTagsRequest { Tags = tags });
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Equal(new[] { "a" }, _store.GetMoment(UserA, moment.MomentId)!.Tags);
+    }
+
+    [Fact]
+    public void ReplaceTags_OtherUsersMoment_Returns404AndChangesNothing()
+    {
+        var rex = AddVideo("Rex");
+        var moment = Controller(UserA).CreateMoment(Request(rex, 100, "a")).Value!;
+
+        var result = Controller(UserB).ReplaceTags(moment.MomentId, new ReplaceTagsRequest { Tags = new[] { "b" } });
+
+        Assert.IsType<NotFoundResult>(result.Result);
+        Assert.Equal(new[] { "a" }, _store.GetMoment(UserA, moment.MomentId)!.Tags);
+    }
+
+    [Fact]
+    public void ReplaceTags_HiddenItem_Returns404AndChangesNothing()
+    {
+        var rex = AddVideo("Rex");
+        var moment = Controller(UserA).CreateMoment(Request(rex, 100, "a")).Value!;
+        _visible.Remove(rex);
+
+        var result = Controller(UserA).ReplaceTags(moment.MomentId, new ReplaceTagsRequest { Tags = new[] { "b" } });
+
+        Assert.IsType<NotFoundResult>(result.Result);
+        Assert.Equal(new[] { "a" }, _store.GetMoment(UserA, moment.MomentId)!.Tags);
+    }
+
     private static CreateMomentRequest Request(Guid item, long position, params string[] tags)
         => new() { ItemId = item, PositionTicks = position, Tags = tags };
 

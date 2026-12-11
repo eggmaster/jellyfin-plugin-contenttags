@@ -62,3 +62,12 @@ public sealed class CreateMomentRequest
     /// <summary>Gets or sets the tag names (any case).</summary>
     public IReadOnlyList<string>? Tags { get; set; }
 }
+
+/// <summary>
+/// Request to replace a moment's tags.
+/// </summary>
+public sealed class ReplaceTagsRequest
+{
+    /// <summary>Gets or sets the tag names (any case); at least one.</summary>
+    public IReadOnlyList<string>? Tags { get; set; }
+}
