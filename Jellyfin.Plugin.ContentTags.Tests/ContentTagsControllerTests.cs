@@ -442,6 +442,19 @@ public sealed class ContentTagsControllerTests : IDisposable
         Assert.Equal(new[] { "a" }, _store.GetMoment(UserA, moment.MomentId)!.Tags);
     }
 
+    [Fact]
+    public void ReplaceTags_AcceptsPutAndPost()
+    {
+        // The Android SDK can't send PUT, so the same route also answers POST.
+        var method = typeof(ContentTagsController).GetMethod(nameof(ContentTagsController.ReplaceTags))!;
+        var routes = method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute), false)
+            .Cast<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>()
+            .SelectMany(a => a.HttpMethods.Select(m => m + " " + a.Template))
+            .OrderBy(x => x, StringComparer.Ordinal);
+
+        Assert.Equal(new[] { "POST Moments/{momentId}/Tags", "PUT Moments/{momentId}/Tags" }, routes);
+    }
+
     private static CreateMomentRequest Request(Guid item, long position, params string[] tags)
         => new() { ItemId = item, PositionTicks = position, Tags = tags };
 

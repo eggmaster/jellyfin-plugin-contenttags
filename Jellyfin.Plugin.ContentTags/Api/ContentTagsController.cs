@@ -226,7 +226,9 @@ public class ContentTagsController : ControllerBase
     /// <param name="momentId">The moment id.</param>
     /// <param name="request">The new tags.</param>
     /// <returns>The updated moment.</returns>
+    /// <remarks>Also answers POST: the Android SDK can't send PUT.</remarks>
     [HttpPut("Moments/{momentId}/Tags")]
+    [HttpPost("Moments/{momentId}/Tags")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
