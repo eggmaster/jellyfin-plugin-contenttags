@@ -172,39 +172,81 @@ public sealed class ContentTagStore : IDisposable
         using var transaction = connection.BeginTransaction();
         var user = Key(userId);
 
-        long momentId;
-        using (var nearest = Command(connection, transaction, """
-            SELECT id FROM moments
-            WHERE user_id = $u AND item_id = $i AND position_ticks BETWEEN $p - $w AND $p + $w
-            ORDER BY ABS(position_ticks - $p), id
-            LIMIT 1;
-            """))
+        var momentId = FindNearestInWindow(connection, transaction, user, Key(itemId), positionTicks)
+            ?? InsertMoment(connection, transaction, user, itemId, positionTicks);
+        LinkTags(connection, transaction, userId, momentId, tags);
+
+        var moment = ReadMoment(connection, transaction, userId, momentId)!;
+        transaction.Commit();
+        return moment;
+    }
+
+    /// <summary>
+    /// Finds the user's current moment in a video at a position: the moment <see cref="AddMoment"/> would reuse
+    /// there (nearest within <see cref="SameMomentWindowTicks"/>), else the latest one at or before the position.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="itemId">The video item.</param>
+    /// <param name="positionTicks">The playback position, in ticks.</param>
+    /// <returns>The moment, or null if the video has none at or before the position.</returns>
+    public StoredMoment? GetCurrentMoment(Guid userId, Guid itemId, long positionTicks)
+    {
+        using var connection = Open();
+        var user = Key(userId);
+        var item = Key(itemId);
+        var momentId = FindNearestInWindow(connection, null, user, item, positionTicks);
+        if (momentId is null)
         {
-            nearest.Parameters.AddWithValue("$u", user);
-            nearest.Parameters.AddWithValue("$i", Key(itemId));
-            nearest.Parameters.AddWithValue("$p", positionTicks);
-            nearest.Parameters.AddWithValue("$w", SameMomentWindowTicks);
-            momentId = nearest.ExecuteScalar() is long existing ? existing : InsertMoment(connection, transaction, user, itemId, positionTicks);
+            using var latest = Command(connection, null, """
+                SELECT id FROM moments
+                WHERE user_id = $u AND item_id = $i AND position_ticks <= $p
+                ORDER BY position_ticks DESC, id DESC
+                LIMIT 1;
+                """);
+            latest.Parameters.AddWithValue("$u", user);
+            latest.Parameters.AddWithValue("$i", item);
+            latest.Parameters.AddWithValue("$p", positionTicks);
+            momentId = latest.ExecuteScalar() as long?;
         }
 
-        foreach (var tag in tags.Distinct(StringComparer.Ordinal))
+        return momentId is long id ? ReadMoment(connection, null, userId, id) : null;
+    }
+
+    /// <summary>
+    /// Replaces a moment's tags with exactly the given set, keeping its position; tags left with no moments are removed.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="momentId">The moment id.</param>
+    /// <param name="tags">Normalized tag names; at least one.</param>
+    /// <returns>The updated moment, or null if the user has no such moment.</returns>
+    public StoredMoment? ReplaceTags(Guid userId, long momentId, IReadOnlyCollection<string> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+        if (tags.Count == 0)
         {
-            using (var insertTag = Command(connection, transaction,
-                "INSERT INTO tags (user_id, name) VALUES ($u, $n) ON CONFLICT (user_id, name) DO NOTHING;"))
+            throw new ArgumentException("At least one tag is required.", nameof(tags));
+        }
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using (var owned = Command(connection, transaction, "SELECT id FROM moments WHERE id = $m AND user_id = $u;"))
+        {
+            owned.Parameters.AddWithValue("$m", momentId);
+            owned.Parameters.AddWithValue("$u", Key(userId));
+            if (owned.ExecuteScalar() is not long)
             {
-                insertTag.Parameters.AddWithValue("$u", user);
-                insertTag.Parameters.AddWithValue("$n", tag);
-                insertTag.ExecuteNonQuery();
+                return null;
             }
-
-            var tagId = FindTagId(connection, transaction, userId, tag)!.Value;
-            using var link = Command(connection, transaction,
-                "INSERT OR IGNORE INTO moment_tags (moment_id, tag_id) VALUES ($m, $t);");
-            link.Parameters.AddWithValue("$m", momentId);
-            link.Parameters.AddWithValue("$t", tagId);
-            link.ExecuteNonQuery();
         }
 
+        using (var unlink = Command(connection, transaction, "DELETE FROM moment_tags WHERE moment_id = $m;"))
+        {
+            unlink.Parameters.AddWithValue("$m", momentId);
+            unlink.ExecuteNonQuery();
+        }
+
+        LinkTags(connection, transaction, userId, momentId, tags);
+        RemoveOrphans(connection, transaction, userId);
         var moment = ReadMoment(connection, transaction, userId, momentId)!;
         transaction.Commit();
         return moment;
@@ -344,6 +386,43 @@ public sealed class ContentTagStore : IDisposable
     {
         using var command = Command(connection, transaction, sql);
         command.ExecuteNonQuery();
+    }
+
+    private static long? FindNearestInWindow(SqliteConnection connection, SqliteTransaction? transaction, string user, string item, long positionTicks)
+    {
+        using var nearest = Command(connection, transaction, """
+            SELECT id FROM moments
+            WHERE user_id = $u AND item_id = $i AND position_ticks BETWEEN $p - $w AND $p + $w
+            ORDER BY ABS(position_ticks - $p), id
+            LIMIT 1;
+            """);
+        nearest.Parameters.AddWithValue("$u", user);
+        nearest.Parameters.AddWithValue("$i", item);
+        nearest.Parameters.AddWithValue("$p", positionTicks);
+        nearest.Parameters.AddWithValue("$w", SameMomentWindowTicks);
+        return nearest.ExecuteScalar() as long?;
+    }
+
+    private static void LinkTags(SqliteConnection connection, SqliteTransaction transaction, Guid userId, long momentId, IEnumerable<string> tags)
+    {
+        var user = Key(userId);
+        foreach (var tag in tags.Distinct(StringComparer.Ordinal))
+        {
+            using (var insertTag = Command(connection, transaction,
+                "INSERT INTO tags (user_id, name) VALUES ($u, $n) ON CONFLICT (user_id, name) DO NOTHING;"))
+            {
+                insertTag.Parameters.AddWithValue("$u", user);
+                insertTag.Parameters.AddWithValue("$n", tag);
+                insertTag.ExecuteNonQuery();
+            }
+
+            var tagId = FindTagId(connection, transaction, userId, tag)!.Value;
+            using var link = Command(connection, transaction,
+                "INSERT OR IGNORE INTO moment_tags (moment_id, tag_id) VALUES ($m, $t);");
+            link.Parameters.AddWithValue("$m", momentId);
+            link.Parameters.AddWithValue("$t", tagId);
+            link.ExecuteNonQuery();
+        }
     }
 
     private static long InsertMoment(SqliteConnection connection, SqliteTransaction transaction, string user, Guid itemId, long positionTicks)

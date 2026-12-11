@@ -236,4 +236,106 @@ public sealed class ContentTagStoreTests : IDisposable
         Assert.Equal(0, _store.DeleteGroup(U1, new[] { "barking" }));
         Assert.Single(_store.GetAllMoments(U1));
     }
+
+    private const long Second = 10_000_000;
+
+    [Fact]
+    public void GetCurrentMoment_NoMoments_ReturnsNull()
+    {
+        Assert.Null(_store.GetCurrentMoment(U1, I1, 45 * Second));
+    }
+
+    [Fact]
+    public void GetCurrentMoment_ReturnsLatestAtOrBefore()
+    {
+        var early = _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+        var late = _store.AddMoment(U1, I1, 60 * Second, new[] { "b" });
+
+        Assert.Equal(early.MomentId, _store.GetCurrentMoment(U1, I1, 45 * Second)!.MomentId);
+        Assert.Equal(late.MomentId, _store.GetCurrentMoment(U1, I1, 60 * Second)!.MomentId);
+        Assert.Null(_store.GetCurrentMoment(U1, I1, 5 * Second));
+    }
+
+    [Fact]
+    public void GetCurrentMoment_MomentJustAfterWithinWindow_IsCurrent()
+    {
+        var early = _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+        var after = _store.AddMoment(U1, I1, 205 * Second / 10, new[] { "b" });
+
+        Assert.Equal(after.MomentId, _store.GetCurrentMoment(U1, I1, 20 * Second)!.MomentId);
+        Assert.Equal(early.MomentId, _store.GetCurrentMoment(U1, I1, (20 * Second) - 1)!.MomentId);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_NearestInWindowBeatsLatestBefore()
+    {
+        _store.AddMoment(U1, I1, 196 * Second / 10, new[] { "a" });
+        var nearest = _store.AddMoment(U1, I1, 203 * Second / 10, new[] { "b" });
+
+        Assert.Equal(nearest.MomentId, _store.GetCurrentMoment(U1, I1, 20 * Second)!.MomentId);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_AgreesWithAddMoment()
+    {
+        _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+        _store.AddMoment(U1, I1, 205 * Second / 10, new[] { "b" });
+
+        var current = _store.GetCurrentMoment(U1, I1, 20 * Second)!;
+        var merged = _store.AddMoment(U1, I1, 20 * Second, new[] { "x" });
+
+        Assert.Equal(current.MomentId, merged.MomentId);
+    }
+
+    [Fact]
+    public void GetCurrentMoment_IsScopedToUserAndItem()
+    {
+        _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+
+        Assert.Null(_store.GetCurrentMoment(U2, I1, 45 * Second));
+        Assert.Null(_store.GetCurrentMoment(U1, I2, 45 * Second));
+    }
+
+    [Fact]
+    public void ReplaceTags_ReplacesExactlyAndKeepsPosition()
+    {
+        var moment = _store.AddMoment(U1, I1, 10 * Second, new[] { "a", "b" });
+
+        var replaced = _store.ReplaceTags(U1, moment.MomentId, new[] { "b", "c" })!;
+
+        Assert.Equal(moment.MomentId, replaced.MomentId);
+        Assert.Equal(10 * Second, replaced.PositionTicks);
+        Assert.Equal(new[] { "b", "c" }, replaced.Tags);
+        Assert.Equal(new[] { "b", "c" }, _store.GetTags(U1).Select(t => t.Name));
+    }
+
+    [Fact]
+    public void ReplaceTags_SameSet_IsNoOp()
+    {
+        var moment = _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+
+        var replaced = _store.ReplaceTags(U1, moment.MomentId, new[] { "a" })!;
+
+        Assert.Equal(moment.MomentId, replaced.MomentId);
+        Assert.Equal(new[] { "a" }, replaced.Tags);
+    }
+
+    [Fact]
+    public void ReplaceTags_OtherUsersMoment_ReturnsNullAndChangesNothing()
+    {
+        var moment = _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+
+        Assert.Null(_store.ReplaceTags(U2, moment.MomentId, new[] { "b" }));
+        Assert.Equal(new[] { "a" }, _store.GetMoment(U1, moment.MomentId)!.Tags);
+        Assert.Empty(_store.GetTags(U2));
+    }
+
+    [Fact]
+    public void ReplaceTags_Empty_Throws()
+    {
+        var moment = _store.AddMoment(U1, I1, 10 * Second, new[] { "a" });
+
+        Assert.Throws<ArgumentException>(() => _store.ReplaceTags(U1, moment.MomentId, Array.Empty<string>()));
+        Assert.Equal(new[] { "a" }, _store.GetMoment(U1, moment.MomentId)!.Tags);
+    }
 }
